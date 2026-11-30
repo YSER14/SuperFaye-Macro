@@ -63,6 +63,13 @@ fn num_json(v: f64) -> Value {
     }
 }
 
+pub(super) fn polls_own_conditions(node_type: &str) -> bool {
+    matches!(
+        node_type,
+        "control/loop_while" | "control/wait_cond" | "control/seq_check" | "control/state_machine"
+    )
+}
+
 /// Dispatch execution for all 45 registered node types.
 pub fn dispatch_node(node: &ExecNode, ctx: &Arc<ExecContext>) -> Result<(), String> {
     match node.node_type.as_str() {
@@ -297,6 +304,15 @@ fn eval_cond_inputs(node: &ExecNode, ctx: &ExecContext) -> Vec<bool> {
         .collect()
 }
 
+fn poll_conditions(node: &ExecNode, ctx: &Arc<ExecContext>) -> Option<Vec<bool>> {
+    let mut visiting = std::collections::HashSet::new();
+    crate::automation::engine::ensure_data_inputs(&node.id, ctx, &mut visiting);
+    if ctx.stop_event.load(Ordering::Acquire) || ctx.has_goto() {
+        return None;
+    }
+    Some(eval_cond_inputs(node, ctx))
+}
+
 fn handle_if_else(node: &ExecNode, ctx: &Arc<ExecContext>) {
     let conds = eval_cond_inputs(node, ctx);
     let logic = param_str(node, "logic", "AND", ctx);
@@ -351,9 +367,9 @@ fn handle_loop_while(node: &ExecNode, ctx: &Arc<ExecContext>) {
             return;
         }
         if check_at == "start" {
-            let mut visiting = std::collections::HashSet::new();
-            crate::automation::engine::ensure_data_inputs(&node.id, ctx, &mut visiting);
-            let conds = eval_cond_inputs(node, ctx);
+            let Some(conds) = poll_conditions(node, ctx) else {
+                return;
+            };
             if conds.is_empty() || !conds.iter().all(|b| *b) {
                 break;
             }
@@ -363,9 +379,9 @@ fn handle_loop_while(node: &ExecNode, ctx: &Arc<ExecContext>) {
             return;
         }
         if check_at == "end" {
-            let mut visiting = std::collections::HashSet::new();
-            crate::automation::engine::ensure_data_inputs(&node.id, ctx, &mut visiting);
-            let conds = eval_cond_inputs(node, ctx);
+            let Some(conds) = poll_conditions(node, ctx) else {
+                return;
+            };
             if conds.is_empty() || !conds.iter().all(|b| *b) {
                 break;
             }
@@ -463,9 +479,9 @@ pub fn handle_wait_cond(node: &ExecNode, ctx: &Arc<ExecContext>) {
             return;
         }
         let iter_start = Instant::now();
-        let mut visiting = std::collections::HashSet::new();
-        crate::automation::engine::ensure_data_inputs(&node.id, ctx, &mut visiting);
-        let conds = eval_cond_inputs(node, ctx);
+        let Some(conds) = poll_conditions(node, ctx) else {
+            return;
+        };
         active_elapsed_ms += iter_start.elapsed().as_secs_f64() * 1000.0;
         if (active_elapsed_ms < timeout_ms || (first_poll && timeout_ms == 0.0))
             && !conds.is_empty() && conds.iter().all(|b| *b)
@@ -497,9 +513,9 @@ pub fn handle_seq_check(node: &ExecNode, ctx: &Arc<ExecContext>) {
         if ctx.stop_event.load(Ordering::Relaxed) {
             return;
         }
-        let mut visiting = std::collections::HashSet::new();
-        crate::automation::engine::ensure_data_inputs(&node.id, ctx, &mut visiting);
-        let conds = eval_cond_inputs(node, ctx);
+        let Some(conds) = poll_conditions(node, ctx) else {
+            return;
+        };
         if !conds.is_empty() && conds.iter().all(|b| *b) {
             continue_flow(&node.id, "pass", ctx);
             return;
@@ -536,9 +552,9 @@ fn handle_state_machine(node: &ExecNode, ctx: &Arc<ExecContext>) {
             return;
         }
         steps += 1;
-        let mut visiting = std::collections::HashSet::new();
-        crate::automation::engine::ensure_data_inputs(&node.id, ctx, &mut visiting);
-        let conds = eval_cond_inputs(node, ctx);
+        let Some(conds) = poll_conditions(node, ctx) else {
+            return;
+        };
         if !conds.is_empty() {
             if conds.iter().all(|b| *b) {
                 current += 1;

@@ -689,14 +689,12 @@ pub fn ensure_data_inputs(node_id: &str, ctx: &Arc<ExecContext>, visiting: &mut 
         match work {
             DataWork::Resolve(src) => {
                 let Some(source) = ctx.graph.nodes.get(&src.source_node_id) else { continue };
-                if visiting.contains(&source.id) {
+                if visiting.contains(&source.id) || evaluated.contains(source.id.as_str()) {
                     continue;
                 }
                 let key = format!("{}.{}", source.id, src.source_port);
                 // Pure data nodes re-sample once per resolution pass.
-                if (is_fresh_data_node(source) && !evaluated.contains(source.id.as_str()))
-                    || ctx.safe_get_result(&key).is_none()
-                {
+                if is_fresh_data_node(source) || ctx.safe_get_result(&key).is_none() {
                     visiting.insert(source.id.clone());
                     evaluated.insert(source.id.as_str());
                     stack.push(DataWork::Evaluate(source));
@@ -723,16 +721,7 @@ pub fn execute_flow(node_id: &str, port_name: &str, ctx: &Arc<ExecContext>) {
         return;
     }
     let children = flow_children(node_id, port_name, ctx);
-    if IN_EXEC_TRAMPOLINE.with(Cell::get) {
-        run_node_stack(children.iter().rev().cloned().collect(), ctx);
-        return;
-    }
-    for cid in children {
-        execute_node(cid, ctx);
-        if ctx.stop_event.load(Ordering::Relaxed) || ctx.has_goto() {
-            return;
-        }
-    }
+    execute_nodes(children.iter().rev().cloned().collect(), ctx);
 }
 
 fn flow_children<'a>(node_id: &str, port_name: &str, ctx: &'a ExecContext) -> &'a [String] {
@@ -824,10 +813,12 @@ fn execute_single_node(node_id: &str, ctx: &Arc<ExecContext>) {
         return;
     }
 
-    let mut visiting = HashSet::new();
-    ensure_data_inputs(node_id, ctx, &mut visiting);
-    if ctx.stop_event.load(Ordering::Relaxed) || ctx.has_goto() {
-        return;
+    if !crate::automation::handlers::polls_own_conditions(&node.node_type) {
+        let mut visiting = HashSet::new();
+        ensure_data_inputs(node_id, ctx, &mut visiting);
+        if ctx.stop_event.load(Ordering::Relaxed) || ctx.has_goto() {
+            return;
+        }
     }
 
     if let Err(err) = dispatch_node(node, ctx) {
@@ -847,9 +838,15 @@ impl Drop for TrampolineGuard {
 }
 
 pub fn execute_node(node_id: &str, ctx: &Arc<ExecContext>) {
-    let already_in_trampoline = IN_EXEC_TRAMPOLINE.with(|c| c.get());
-    if already_in_trampoline {
-        run_node_stack(vec![node_id.to_string()], ctx);
+    execute_nodes(vec![node_id.to_string()], ctx);
+}
+
+fn execute_nodes(mut nodes: Vec<String>, ctx: &Arc<ExecContext>) {
+    if nodes.is_empty() {
+        return;
+    }
+    if IN_EXEC_TRAMPOLINE.with(Cell::get) {
+        run_node_stack(nodes, ctx);
         return;
     }
 
@@ -857,14 +854,13 @@ pub fn execute_node(node_id: &str, ctx: &Arc<ExecContext>) {
     let _guard = TrampolineGuard(true);
     ctx.set_goto(None);
 
-    let mut current_id = node_id.to_string();
     loop {
         if ctx.stop_event.load(Ordering::Relaxed) {
             return;
         }
-        run_node_stack(vec![current_id], ctx);
+        run_node_stack(nodes, ctx);
         if let Some(target) = ctx.take_goto() {
-            current_id = target;
+            nodes = vec![target];
             continue;
         }
         return;
@@ -1183,6 +1179,66 @@ pub(crate) mod tests {
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
         )
+    }
+
+    #[test]
+    fn polling_control_nodes_evaluate_data_at_the_first_check_only_once() {
+        for (kind, params, success) in [
+            ("control/wait_cond", json!({"timeout":0}), "met"),
+            ("control/seq_check", json!({"retry":false}), "pass"),
+            ("control/loop_while", json!({"check_at":"end","max_iterations":1}), "next"),
+            ("control/state_machine", json!({"states":"ready"}), "done"),
+        ] {
+            let cmp = if kind == "control/state_machine" { "ge" } else { "eq" };
+            let graph = parse_graph(&json!({
+                "variables": { "n": {"init": 0}, "ok": {"init": false} },
+                "graph": {
+                    "nodes": [
+                        {"id":"start","type":"flow/start"},
+                        {"id":"inc","type":"variable/var_math","params":{"op":"add","a":"${n}","b":1,"store_var":"n"}},
+                        {"id":"cmp","type":"variable/var_compare","params":{"op":cmp,"b":1}},
+                        {"id":"poll","type":kind,"params":params},
+                        {"id":"success","type":"variable/var_set","params":{"name":"ok","var_type":"boolean","value":true}}
+                    ],
+                    "connections": [
+                        {"type":"flow","from":{"node":"start","port":"next"},"to":{"node":"poll","port":"in"}},
+                        {"type":"flow","from":{"node":"poll","port":success},"to":{"node":"success","port":"in"}},
+                        {"type":"data","from":{"node":"inc","port":"result"},"to":{"node":"cmp","port":"A"}},
+                        {"type":"data","from":{"node":"cmp","port":"result"},"to":{"node":"poll","port":"cond"}}
+                    ]
+                }
+            }));
+            assert!(graph.errors.is_empty(), "{kind}: {:?}", graph.errors);
+            let ctx = test_ctx_for(graph);
+            execute_graph(&ctx);
+            assert_eq!(ctx.safe_get_variable("n"), Some(json!(1)), "{kind}");
+            assert_eq!(ctx.safe_get_variable("ok"), Some(json!(true)), "{kind}");
+        }
+    }
+
+    #[test]
+    fn goto_from_an_async_callback_discards_the_remaining_callback_siblings() {
+        let graph = parse_graph(&json!({
+            "variables": { "value": {"init": 0} },
+            "graph": {
+                "nodes": [
+                    {"id":"start","type":"flow/start"},
+                    {"id":"callback","type":"script_block/call_script_async"},
+                    {"id":"goto","type":"control/goto","params":{"target_node_id":"target"}},
+                    {"id":"sibling","type":"variable/var_set","params":{"name":"value","var_type":"number","value":2}},
+                    {"id":"target","type":"variable/var_set","params":{"name":"value","var_type":"number","value":1}}
+                ],
+                "connections": [
+                    {"type":"flow","from":{"node":"callback","port":"completed"},"to":{"node":"goto","port":"in"}},
+                    {"type":"flow","from":{"node":"callback","port":"completed"},"to":{"node":"sibling","port":"in"}}
+                ]
+            }
+        }));
+        assert!(graph.errors.is_empty(), "{:?}", graph.errors);
+        let ctx = test_ctx_for(graph);
+        // Async macro completion invokes this entry point on its own worker.
+        execute_flow("callback", "completed", &ctx);
+        assert_eq!(ctx.safe_get_variable("value"), Some(json!(1)));
     }
 
     #[test]

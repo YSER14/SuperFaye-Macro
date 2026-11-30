@@ -3198,3 +3198,416 @@ hr {
     display: none;
   }
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   键鼠浮层 (key/mouse overlay) — settings page
+   The overlay window itself is styled inside webui/keyoverlay.html; only the
+   control panel below lives here.
+   ══════════════════════════════════════════════════════════════════════════ */
+.overlay-workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.overlay-main-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px 18px;
+}
+
+.overlay-main-card .pane-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.overlay-main-card .pane-head .field-hint {
+  margin-top: 4px;
+  max-width: 62ch;
+}
+
+.overlay-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.overlay-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border, var(--muted));
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.overlay-chip .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+}
+
+.overlay-chip.on {
+  color: var(--foreground);
+  border-color: var(--primary);
+}
+
+.overlay-chip.on .dot {
+  background: var(--primary);
+  box-shadow: 0 0 6px var(--primary);
+}
+
+.overlay-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.overlay-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.overlay-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px dashed var(--border, var(--muted));
+}
+
+.overlay-row-text {
+  min-width: 0;
+}
+
+.overlay-row-text strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--foreground);
+}
+
+.overlay-row-text .field-hint {
+  margin: 3px 0 0;
+}
+
+.overlay-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.overlay-field > label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--foreground);
+}
+
+.overlay-row-title,
+.overlay-key-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.overlay-value {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  min-width: 96px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.overlay-value > span {
+  min-width: 18px;
+  color: var(--muted-foreground);
+}
+
+.overlay-value input[type="number"] {
+  width: 68px;
+  min-width: 0;
+  height: 28px;
+  padding: 2px 6px;
+  text-align: right;
+}
+
+.overlay-key-panel,
+.overlay-colors-wrap {
+  display: grid;
+  gap: 9px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.overlay-key-panel[hidden], .overlay-colors-wrap[hidden] { display: none; }
+
+.overlay-key-actions,
+.overlay-selected-keys,
+.overlay-key-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.overlay-key-group-wrap {
+  display: grid;
+  gap: 5px;
+}
+
+.overlay-key-group-label {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--muted-foreground);
+}
+
+.overlay-key-count {
+  margin-left: 4px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+
+.overlay-selected-keys:empty { display: none; }
+.overlay-selected-keys { max-height: 92px; overflow-y: auto; }
+.overlay-key-options {
+  display: grid;
+  gap: 8px;
+  max-height: 156px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 2px;
+}
+.overlay-key-options [hidden], .overlay-key-group-wrap[hidden] { display: none; }
+
+.overlay-key-option {
+  min-width: 29px;
+  min-height: 26px;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--card);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.overlay-key-option[aria-pressed="true"],
+.overlay-selected-keys .overlay-key-option {
+  border-color: var(--primary);
+  background: var(--secondary);
+  color: var(--primary);
+}
+.overlay-key-option:focus-visible { outline: 2px solid var(--primary); }
+
+.overlay-theme-seg {
+  display: flex;
+  flex-wrap: wrap;
+  border-radius: 12px;
+  padding: 3px;
+  gap: 3px;
+}
+
+.overlay-theme-seg .seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+}
+
+.overlay-theme-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  flex: 0 0 auto;
+}
+
+.overlay-theme-dot.is-custom {
+  background: conic-gradient(#ff786e, #f3dc72, #b7e978, #62ddeb, #b98eff, #f398c8, #ff786e);
+}
+
+.overlay-colors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
+  gap: 8px;
+}
+.overlay-color { display: grid; gap: 5px; min-width: 0; font-size: 12px; }
+.overlay-color-inputs { display: flex; align-items: center; gap: 6px; }
+.overlay-color-inputs input[type="color"] {
+  width: 34px;
+  height: 30px;
+  flex: 0 0 34px;
+  padding: 2px;
+  cursor: pointer;
+}
+.overlay-color-inputs input[type="text"] {
+  width: 100%;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.overlay-color-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+
+.overlay-quick-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.overlay-swatch-chip {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.overlay-swatch-chip:hover {
+  transform: scale(1.12);
+}
+
+.overlay-swatch-chip.active {
+  border-color: var(--foreground);
+  box-shadow: 0 0 0 2px var(--primary);
+}
+
+.overlay-color-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.overlay-field input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  padding: 0;
+  border: 1px solid var(--border, var(--muted));
+  border-radius: var(--radius-pill);
+  background: linear-gradient(
+    to right,
+    var(--primary) 0%,
+    var(--primary) var(--range-pct, 0%),
+    var(--secondary) var(--range-pct, 0%),
+    var(--secondary) 100%
+  );
+  outline: none;
+  cursor: pointer;
+}
+
+.overlay-field input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 2px solid var(--card);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  cursor: grab;
+}
+
+.overlay-field input[type="range"]:focus-visible {
+  box-shadow: 0 0 0 2px var(--primary);
+}
+
+.overlay-offsets {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.overlay-offsets label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.overlay-offsets input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+}
+
+.overlay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding-top: 4px;
+}
+
+.overlay-actions .mini-btn.active {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.overlay-tips {
+  border-top: 1px solid var(--border, var(--muted));
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.overlay-tips p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+
+.overlay-tips strong {
+  color: var(--foreground);
+}
+
+@media (max-width: 1080px) {
+  .overlay-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

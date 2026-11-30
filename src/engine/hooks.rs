@@ -33,6 +33,7 @@ use crate::engine::precision::now_ns;
 
 const WM_APPLY_HOOK_CORE: u32 = WM_APP + 1;
 const MOTION_COALESCE_THRESHOLD: usize = 256;
+const MOTION_COALESCE_MAX_NS: u64 = 2_000_000;
 
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
@@ -80,15 +81,47 @@ pub enum HookEvent {
     },
 }
 
-impl HookEvent {
-    fn merge_motion(&mut self, next: &Self) -> bool {
-        match (self, next) {
+struct QueuedHookEvent {
+    event: HookEvent,
+    first_motion_ns: u64,
+    previous_position: Option<(i32, i32)>,
+}
+
+impl QueuedHookEvent {
+    fn new(event: HookEvent, previous: Option<&Self>) -> Self {
+        let first_motion_ns = match &event {
+            HookEvent::MouseRawMove { ts_ns, .. } | HookEvent::MouseMove { ts_ns, .. } => *ts_ns,
+            _ => 0,
+        };
+        let previous_position = match (&event, previous.map(|item| &item.event)) {
             (
-                Self::MouseRawMove { dx, dy, is_self_injected, ts_ns },
-                Self::MouseRawMove {
+                HookEvent::MouseMove { is_self_injected, is_injected, .. },
+                Some(HookEvent::MouseMove {
+                    x, y, is_self_injected: prev_self, is_injected: prev_injected, ..
+                }),
+            ) if is_self_injected == prev_self && is_injected == prev_injected => Some((*x, *y)),
+            _ => None,
+        };
+        Self { event, first_motion_ns, previous_position }
+    }
+
+    fn merge_motion(&mut self, next: &HookEvent) -> bool {
+        let in_window = |prev_ts, next_ts: u64| {
+            next_ts >= prev_ts
+                && next_ts - self.first_motion_ns <= MOTION_COALESCE_MAX_NS
+        };
+        let same_direction = |a: i64, b: i64| a == 0 || b == 0 || a.signum() == b.signum();
+        match (&mut self.event, next) {
+            (
+                HookEvent::MouseRawMove { dx, dy, is_self_injected, ts_ns },
+                HookEvent::MouseRawMove {
                     dx: next_dx, dy: next_dy, is_self_injected: next_injected, ts_ns: next_ts,
                 },
-            ) if is_self_injected == next_injected => {
+            ) if is_self_injected == next_injected
+                && in_window(*ts_ns, *next_ts)
+                && same_direction(i64::from(*dx), i64::from(*next_dx))
+                && same_direction(i64::from(*dy), i64::from(*next_dy)) =>
+            {
                 let (Some(x), Some(y)) = (dx.checked_add(*next_dx), dy.checked_add(*next_dy)) else {
                     return false;
                 };
@@ -96,12 +129,24 @@ impl HookEvent {
                 true
             }
             (
-                Self::MouseMove { x, y, is_self_injected, is_injected, ts_ns },
-                Self::MouseMove {
+                HookEvent::MouseMove { x, y, is_self_injected, is_injected, ts_ns },
+                HookEvent::MouseMove {
                     x: next_x, y: next_y, is_self_injected: next_self_injected,
                     is_injected: next_injected, ts_ns: next_ts,
                 },
-            ) if is_self_injected == next_self_injected && is_injected == next_injected => {
+            ) if is_self_injected == next_self_injected
+                && is_injected == next_injected
+                && in_window(*ts_ns, *next_ts) =>
+            {
+                let Some((prev_x, prev_y)) = self.previous_position else {
+                    return false;
+                };
+                let (x1, y1) = (i64::from(*x), i64::from(*y));
+                if !same_direction(x1 - i64::from(prev_x), i64::from(*next_x) - x1)
+                    || !same_direction(y1 - i64::from(prev_y), i64::from(*next_y) - y1)
+                {
+                    return false;
+                }
                 (*x, *y, *ts_ns) = (*next_x, *next_y, *next_ts);
                 true
             }
@@ -112,7 +157,7 @@ impl HookEvent {
 
 #[derive(Default)]
 struct HookQueue {
-    events: Mutex<VecDeque<Option<HookEvent>>>,
+    events: Mutex<VecDeque<Option<QueuedHookEvent>>>,
     ready: Condvar,
 }
 
@@ -121,7 +166,7 @@ impl HookQueue {
         let mut events = self.events.lock();
         loop {
             if let Some(event) = events.pop_front() {
-                return event;
+                return event.map(|item| item.event);
             }
             self.ready.wait(&mut events);
         }
@@ -139,14 +184,15 @@ impl HookEventSender {
             let _ = self.urgent_keys.send(event.clone());
         }
         let mut events = self.ordered.events.lock();
-        // Preserve order around every discrete event and sum relative motion under load.
+        // Only combine short runs of motion in the same direction under load.
         if events.len() >= MOTION_COALESCE_THRESHOLD
             && let Some(Some(last)) = events.back_mut()
             && last.merge_motion(&event)
         {
             return;
         }
-        events.push_back(Some(event));
+        let item = QueuedHookEvent::new(event, events.back().and_then(Option::as_ref));
+        events.push_back(Some(item));
         self.ordered.ready.notify_one();
     }
 }
@@ -1065,6 +1111,46 @@ mod tests {
             }
         }
         assert_eq!(presses, [true, false]);
+    }
+
+    #[test]
+    fn backlogged_motion_preserves_reverse_direction_and_limits_total_span() {
+        let ordered = Arc::new(HookQueue::default());
+        let (urgent_keys, _) = mpsc::channel();
+        let sender = HookEventSender { ordered: Arc::clone(&ordered), urgent_keys };
+        let raw_move = |dx, ts_ns| HookEvent::MouseRawMove {
+            dx, dy: 0, is_self_injected: false, ts_ns,
+        };
+        // Fill the queue with zero-displacement events, which are not combined below the threshold.
+        for _ in 0..MOTION_COALESCE_THRESHOLD {
+            sender.send(raw_move(0, 0));
+        }
+        sender.send(raw_move(100, 3_000_000));
+        sender.send(raw_move(-100, 3_500_000));
+        sender.send(raw_move(-4, 4_500_000));
+        sender.send(raw_move(-6, 5_000_000));
+        sender.send(raw_move(-2, 6_000_000));
+        for _ in 0..MOTION_COALESCE_THRESHOLD {
+            ordered.recv().unwrap();
+        }
+        for (expected_dx, expected_ns) in [(100, 3_000_000), (-110, 5_000_000), (-2, 6_000_000)] {
+            assert!(matches!(
+                ordered.recv().unwrap(),
+                HookEvent::MouseRawMove { dx, ts_ns, .. } if dx == expected_dx && ts_ns == expected_ns
+            ));
+        }
+    }
+
+    #[test]
+    fn backlogged_cursor_positions_retain_the_turnaround_point() {
+        let mouse_move = |x, ts_ns| HookEvent::MouseMove {
+            x, y: 0, is_self_injected: false, is_injected: false, ts_ns,
+        };
+        let origin = QueuedHookEvent::new(mouse_move(0, 0), None);
+        let mut motion = QueuedHookEvent::new(mouse_move(20, 500_000), Some(&origin));
+        assert!(motion.merge_motion(&mouse_move(40, 1_000_000)));
+        assert!(!motion.merge_motion(&mouse_move(20, 1_500_000)));
+        assert!(matches!(motion.event, HookEvent::MouseMove { x: 40, .. }));
     }
 
     #[test]

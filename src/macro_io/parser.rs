@@ -11,13 +11,26 @@ use crate::core::paths::AppPaths;
 /// Parse a macro `.json` file (supporting `//` line comments and trailing commas)
 /// into normalized rows where comments become `["note", "..."]`.
 pub fn parse_macro_text(raw: &str) -> Result<Vec<Value>, String> {
-    let transformed = preprocess_macro_json_with_comments(raw);
-    let parsed: Value = serde_json::from_str(&transformed)
-        .map_err(|e| format!("宏 JSON 解析失败: {e}"))?;
-    let arr = parsed
-        .as_array()
-        .ok_or_else(|| "宏文件根节点必须是 JSON 数组".to_string())?;
-    Ok(normalize_rows(arr, false))
+    Ok(normalize_rows(&parse_macro_array(raw)?, false))
+}
+
+pub(crate) fn parse_macro_import_text(raw: &str) -> Result<Vec<Value>, String> {
+    let rows = parse_macro_array(raw)?;
+    if let Some(index) = rows.iter().position(|row| !row.is_array()) {
+        return Err(format!("宏 JSON 第 {} 行动作必须是数组", index + 1));
+    }
+    Ok(rows)
+}
+
+fn parse_macro_array(raw: &str) -> Result<Vec<Value>, String> {
+    let text = raw.trim_start().trim_start_matches('\u{feff}');
+    let transformed = preprocess_macro_json_with_comments(text);
+    match serde_json::from_str::<Value>(&transformed)
+        .map_err(|e| format!("宏 JSON 解析失败: {e}"))?
+    {
+        Value::Array(rows) => Ok(rows),
+        _ => Err("宏文件根节点必须是 JSON 数组".into()),
+    }
 }
 
 /// Read and parse macro file at `path`.
@@ -475,6 +488,7 @@ fn preprocess_macro_json_with_comments(raw: &str) -> String {
     let mut in_string = false;
     let mut escape = false;
     let mut container_stack: Vec<char> = Vec::new();
+    let mut after_note = false;
 
     while i < n {
         let ch = chars[i];
@@ -492,6 +506,7 @@ fn preprocess_macro_json_with_comments(raw: &str) -> String {
         }
 
         if ch == '"' {
+            after_note = false;
             in_string = true;
             out.push(ch);
             i += 1;
@@ -522,8 +537,17 @@ fn preprocess_macro_json_with_comments(raw: &str) -> String {
                     .unwrap_or_else(|_| r#"["note",""]"#.to_string());
                 out.push_str(&encoded);
                 out.push(',');
+                after_note = true;
             }
             continue;
+        }
+
+        if after_note && !ch.is_whitespace() {
+            after_note = false;
+            if ch == ',' {
+                i += 1;
+                continue;
+            }
         }
 
         if ch == '[' || ch == '{' {

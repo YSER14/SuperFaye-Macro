@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::bridge::config_store::ConfigStore;
+use crate::bridge::macros_api::normalize_binding_paths;
+use crate::core::paths::AppPaths;
 use crate::core::response::{err_detail, err_msg, ok_fields};
 use crate::macro_io::parser::write_text_atomic;
 
@@ -37,6 +39,7 @@ pub struct SchemeManager {
     inner: Mutex<SchemeState>,
 }
 
+#[derive(Clone)]
 struct SchemeState {
     active_id: String,
     schemes: Vec<Scheme>,
@@ -55,7 +58,7 @@ impl SchemeManager {
             }
         }
 
-        let (active_id, mut schemes) = match loaded {
+        let (active_id, schemes) = match loaded {
             Some(file) => {
                 let mut list = file.schemes;
                 list.sort_by(|a, b| (a.order, &a.name).cmp(&(b.order, &b.name)));
@@ -79,17 +82,9 @@ impl SchemeManager {
             }
         };
 
-        if let Some(active_scheme) = schemes.iter().find(|s| s.id == active_id) {
-            config.set_macro_bindings(active_scheme.bindings.clone());
-            config.set_macro_runtime_settings(active_scheme.runtime.clone());
-        } else if let Some(first) = schemes.first_mut() {
-            config.set_macro_bindings(first.bindings.clone());
-            config.set_macro_runtime_settings(first.runtime.clone());
-        }
-
-        let mgr = Self {
-            inner: Mutex::new(SchemeState { active_id, schemes }),
-        };
+        let state = SchemeState { active_id, schemes };
+        apply_active_to_config(&state, config);
+        let mgr = Self { inner: Mutex::new(state) };
         if !schemes_path.is_file() {
             let guard = mgr.inner.lock();
             let _ = save_schemes_locked(schemes_path, &guard);
@@ -384,11 +379,88 @@ impl SchemeManager {
         ok_fields([("items", Value::Array(items))])
     }
 
-    /// Persist `ConfigStore`'s current bindings back into the active scheme on disk.
-    pub fn sync_from_config(&self, schemes_path: &Path, config: &ConfigStore) {
-        let mut st = self.inner.lock();
-        sync_active_from_config(&mut st, config);
-        let _ = save_schemes_locked(schemes_path, &st);
+    pub(crate) fn update_macro_references(
+        &self,
+        paths: &AppPaths,
+        config: &ConfigStore,
+        old_path: &Path,
+        replacement: Option<&str>,
+        change_file: impl FnOnce() -> std::io::Result<()>,
+    ) -> Result<Option<String>, String> {
+        config.with_binding_lock(|| {
+            let mut current = self.inner.lock();
+            let mut updated = current.clone();
+            sync_active_from_config(&mut updated, config);
+            let old_rel = paths.to_rel_slash(old_path);
+            let mut changed = false;
+            for scheme in &mut updated.schemes {
+                scheme.bindings.retain(|trigger, value| {
+                    let mut matched = false;
+                    let mut seen = HashSet::new();
+                    let next: Vec<_> = normalize_binding_paths(value)
+                        .into_iter()
+                        .filter_map(|path| {
+                            let refers_to_old = paths.resolve_macro_json(&path).is_ok_and(|p| {
+                                paths.to_rel_slash(&p).eq_ignore_ascii_case(&old_rel)
+                            });
+                            if refers_to_old {
+                                matched = true;
+                                replacement.map(str::to_owned)
+                            } else {
+                                Some(path)
+                            }
+                        })
+                        .filter(|path| seen.insert(path.clone()))
+                        .collect();
+                    if !matched {
+                        return true;
+                    }
+                    changed = true;
+                    if next.is_empty() {
+                        scheme.runtime.remove(trigger);
+                        return false;
+                    }
+                    *value = json!(next);
+                    true
+                });
+            }
+
+            if changed {
+                save_schemes_locked(&paths.schemes_path, &updated)?;
+            }
+            if let Err(err) = change_file() {
+                if changed && let Err(restore) = save_schemes_locked(&paths.schemes_path, &current) {
+                    return Err(format!("{err}。恢复方案文件失败：{restore}"));
+                }
+                return Err(err.to_string());
+            }
+            if !changed {
+                return Ok(None);
+            }
+
+            *current = updated;
+            Ok(apply_persisted_bindings(&current, paths, config))
+        })
+    }
+
+    /// The caller holds the binding lock while reading and replacing the binding state.
+    pub(crate) fn replace_active_bindings(
+        &self,
+        paths: &AppPaths,
+        config: &ConfigStore,
+        bindings: Map<String, Value>,
+        runtime: Map<String, Value>,
+    ) -> Result<Option<String>, String> {
+        let mut current = self.inner.lock();
+        let mut updated = current.clone();
+        let Some(active) = updated.schemes.iter_mut().find(|scheme| scheme.id == updated.active_id) else {
+            return Err("当前绑定方案不存在".into());
+        };
+        active.bindings = bindings;
+        active.runtime = runtime;
+        save_schemes_locked(&paths.schemes_path, &updated)?;
+        *current = updated;
+        Ok(apply_persisted_bindings(&current, paths, config))
     }
 }
 
@@ -419,9 +491,16 @@ fn sync_active_from_config(st: &mut SchemeState, config: &ConfigStore) {
 
 fn apply_active_to_config(st: &SchemeState, config: &ConfigStore) {
     if let Some(active) = st.schemes.iter().find(|s| s.id == st.active_id) {
-        config.set_macro_bindings(active.bindings.clone());
-        config.set_macro_runtime_settings(active.runtime.clone());
+        config.set_binding_state(active.bindings.clone(), active.runtime.clone());
     }
+}
+
+fn apply_persisted_bindings(st: &SchemeState, paths: &AppPaths, config: &ConfigStore) -> Option<String> {
+    apply_active_to_config(st, config);
+    // The scheme file is the source of truth for bindings at startup.
+    config.save_to_disk(&paths.param_config_path).err().map(|err| {
+        format!("绑定方案已更新，参数配置文件同步失败：{err}")
+    })
 }
 
 fn save_schemes_locked(path: &Path, st: &SchemeState) -> Result<(), String> {

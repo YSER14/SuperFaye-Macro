@@ -45,12 +45,11 @@ fn ns_to_ms(ns: u64) -> Value {
     }
 }
 
-fn round_delta_json(v: f64) -> Value {
-    let r = round3(v);
-    if (r - r.round()).abs() < 1e-9 {
-        json!(r.round() as i64)
+fn delta_json(v: f64) -> Value {
+    if v.fract() == 0.0 && v >= i64::MIN as f64 && v < -(i64::MIN as f64) {
+        json!(v as i64)
     } else {
-        json!(r)
+        json!(v)
     }
 }
 
@@ -551,7 +550,7 @@ pub fn build_macro_from_events_with_misc(
                 };
                 if dur_val.as_f64().unwrap_or(0.0) > 0.0 {
                     if dx.abs() > 0.0 || dy.abs() > 0.0 {
-                        rows.push(json!(["view", [round_delta_json(dx), round_delta_json(dy)], dur_val]));
+                        rows.push(json!(["view", [delta_json(dx), delta_json(dy)], dur_val]));
                     } else {
                         rows.push(json!(["wait", dur_val]));
                     }
@@ -595,13 +594,16 @@ fn merge_wait_into_action_delay(rows: Vec<Value>) -> Vec<Value> {
     out
 }
 
-pub fn save_compact_macro(path: &Path, rows: &[Value]) -> Result<(), String> {
+pub(super) fn format_compact_macro(rows: &[Value]) -> String {
     let lines: Vec<String> = rows
         .iter()
         .map(|r| format!("    {}", serde_json::to_string(r).unwrap_or_else(|_| "[]".into())))
         .collect();
-    let content = format!("[\n{}\n]\n", lines.join(",\n"));
-    write_text_atomic(path, &content)
+    format!("[\n{}\n]\n", lines.join(",\n"))
+}
+
+pub fn save_compact_macro(path: &Path, rows: &[Value]) -> Result<(), String> {
+    write_text_atomic(path, &format_compact_macro(rows))
 }
 
 fn simplify_rows_with_cfg(rows: &[Value], cfg: &TrackSimplifyConfig) -> Result<Vec<Value>, String> {

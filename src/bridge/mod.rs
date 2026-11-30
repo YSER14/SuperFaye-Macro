@@ -3,6 +3,7 @@ mod fonts;
 pub mod group_lib;
 pub mod macros_api;
 pub mod metadata;
+pub mod overlay_api;
 pub mod schemes;
 
 use std::collections::HashSet;
@@ -24,6 +25,7 @@ use crate::core::paths::AppPaths;
 use crate::core::response::{auto_err, auto_ok, err_detail, err_msg, ok_fields};
 use crate::executor::manager::ExecutorManager;
 use crate::macro_io::reverse::{import_macro_rows_payload, reverse_macro};
+use crate::overlay::runtime::OverlayRuntime;
 use crate::recorder::recorder_3d::RecorderService;
 use crate::recorder::simplify_tool::{merge_action_track_with_preset, simplify_macro_with_preset};
 
@@ -38,6 +40,7 @@ pub struct AppState {
     pub recorder: Arc<RecorderService>,
     pub automation: Arc<AutomationManager>,
     pub assistant: AssistantManager,
+    pub overlay: Arc<OverlayRuntime>,
     param_file_allowlist: Mutex<HashSet<PathBuf>>,
 }
 
@@ -69,6 +72,7 @@ impl AppState {
             Arc::clone(&console),
             Arc::clone(&group_lib),
         );
+        let overlay = OverlayRuntime::new(paths.project_root.join("webui_overlay.json"));
         Self {
             paths,
             console,
@@ -79,6 +83,7 @@ impl AppState {
             recorder,
             automation,
             assistant,
+            overlay,
             param_file_allowlist: Mutex::new(HashSet::new()),
         }
     }
@@ -99,6 +104,21 @@ impl AppState {
             return false;
         };
         self.param_file_allowlist.lock().contains(&p)
+    }
+
+    fn report_binding_warning(&self, result: Value) -> Value {
+        if let Some(warning) = result["warning"].as_str() {
+            self.console.warn(warning);
+        }
+        result
+    }
+
+    fn finish_scheme_switch(&self, result: Value, reason: &str) -> Value {
+        if result["switched"] == true {
+            self.executor.stop_all_macros(reason);
+            self.executor.clear_all_cache();
+        }
+        result
     }
 
     /// Dispatch a JS `window.pywebview.api.<method>(...args)` invocation.
@@ -235,7 +255,7 @@ impl AppState {
                     arg_str(&args, 1, ""),
                 );
                 self.executor.clear_all_cache();
-                res
+                self.report_binding_warning(res)
             }
             "delete_macro" => {
                 let res = macros_api::delete_macro(
@@ -245,7 +265,7 @@ impl AppState {
                     arg_str(&args, 0, ""),
                 );
                 self.executor.clear_all_cache();
-                res
+                self.report_binding_warning(res)
             }
             "import_macros_from_folder" => {
                 macros_api::import_macros_from_folder(&self.paths, arg_str(&args, 0, ""))
@@ -266,7 +286,7 @@ impl AppState {
                     arg_str(&args, 3, "normal"),
                 );
                 self.executor.invalidate_cache(trigger);
-                res
+                self.report_binding_warning(res)
             }
             "update_binding_runtime" => {
                 let trigger = arg_str(&args, 0, "");
@@ -279,7 +299,7 @@ impl AppState {
                     arg_str(&args, 2, "normal"),
                 );
                 self.executor.invalidate_cache(trigger);
-                res
+                self.report_binding_warning(res)
             }
             "unbind_macro" => {
                 let trigger = arg_str(&args, 0, "");
@@ -290,29 +310,35 @@ impl AppState {
                     trigger,
                 );
                 self.executor.invalidate_cache(trigger);
-                res
+                self.report_binding_warning(res)
             }
             "capture_next_binding" => {
                 let timeout = arg_f64(&args, 0, 8.0);
                 self.executor.capture_next_binding(timeout)
             }
             "list_schemes" => self.schemes.list_schemes(),
-            "create_scheme" => self.schemes.create_scheme(
-                &self.paths.schemes_path,
-                &self.paths.param_config_path,
-                &self.config,
-                arg_str(&args, 0, ""),
-                arg_bool(&args, 1, false),
-                arg_bool(&args, 2, true),
-            ),
-            "duplicate_scheme" => self.schemes.duplicate_scheme(
-                &self.paths.schemes_path,
-                &self.paths.param_config_path,
-                &self.config,
-                arg_str(&args, 0, ""),
-                arg_str(&args, 1, ""),
-                arg_bool(&args, 2, true),
-            ),
+            "create_scheme" => {
+                let res = self.schemes.create_scheme(
+                    &self.paths.schemes_path,
+                    &self.paths.param_config_path,
+                    &self.config,
+                    arg_str(&args, 0, ""),
+                    arg_bool(&args, 1, false),
+                    arg_bool(&args, 2, true),
+                );
+                self.finish_scheme_switch(res, "新建方案切换")
+            }
+            "duplicate_scheme" => {
+                let res = self.schemes.duplicate_scheme(
+                    &self.paths.schemes_path,
+                    &self.paths.param_config_path,
+                    &self.config,
+                    arg_str(&args, 0, ""),
+                    arg_str(&args, 1, ""),
+                    arg_bool(&args, 2, true),
+                );
+                self.finish_scheme_switch(res, "复制方案切换")
+            }
             "rename_scheme" => self.schemes.rename_scheme(
                 &self.paths.schemes_path,
                 arg_str(&args, 0, ""),
@@ -325,11 +351,7 @@ impl AppState {
                     &self.config,
                     arg_str(&args, 0, ""),
                 );
-                if res.get("switched").and_then(|v| v.as_bool()) == Some(true) {
-                    self.executor.stop_all_macros("方案删除切换");
-                    self.executor.clear_all_cache();
-                }
-                res
+                self.finish_scheme_switch(res, "方案删除切换")
             }
             "switch_scheme" => {
                 let res = self.schemes.switch_scheme(
@@ -338,11 +360,7 @@ impl AppState {
                     &self.config,
                     arg_str(&args, 0, ""),
                 );
-                if res.get("switched").and_then(|v| v.as_bool()) == Some(true) {
-                    self.executor.stop_all_macros("切换绑定方案");
-                    self.executor.clear_all_cache();
-                }
-                res
+                self.finish_scheme_switch(res, "切换绑定方案")
             }
             "reorder_schemes" => self
                 .schemes
@@ -428,7 +446,10 @@ impl AppState {
                     .and_then(|v| v.as_str())
                     .filter(|s| !s.trim().is_empty())
                     .unwrap_or("导入的宏");
-                let mut graph = reverse_macro(text, rows, name);
+                let mut graph = match reverse_macro(text, rows, name) {
+                    Ok(graph) => graph,
+                    Err(err) => return auto_err(err),
+                };
                 let parsed = parse_graph(&graph);
                 if let Some(obj) = graph.as_object_mut() {
                     let stats_val = obj.entry("stats").or_insert_with(|| json!({}));
@@ -586,6 +607,31 @@ impl AppState {
             }
             "assistant_cancel" => self.assistant.cancel(arg_str(&args, 0, "")),
 
+            // Key/Mouse Overlay
+            "overlay_get_settings" => overlay_api::get_settings(&self.overlay),
+            "overlay_status" => overlay_api::status(&self.overlay),
+            "overlay_update_settings" => overlay_api::update_settings(
+                &self.overlay,
+                args.first().cloned().unwrap_or(Value::Null),
+            ),
+            "overlay_set_enabled" => {
+                overlay_api::set_enabled(&self.overlay, arg_bool(&args, 0, false))
+            }
+            "overlay_set_visible" => {
+                overlay_api::set_visible(&self.overlay, arg_bool(&args, 0, true))
+            }
+            "overlay_reset_settings" => overlay_api::reset_settings(&self.overlay),
+            "overlay_begin_move" => overlay_api::begin_move(&self.overlay),
+            "overlay_cancel_move" => overlay_api::cancel_move(&self.overlay),
+            "overlay_jump_to_cursor" => overlay_api::jump_to_cursor(&self.overlay),
+            "overlay_reset_position" => overlay_api::reset_position(&self.overlay),
+            "overlay_page_size" => overlay_api::page_size(
+                &self.overlay,
+                arg_f64(&args, 0, 0.0),
+                arg_f64(&args, 1, 0.0),
+            ),
+            "overlay_release_keys" => overlay_api::release_keys(&self.overlay),
+
             _ => {
                 self.console
                     .warn(format!("[Bridge] 未实现接口调用: {method}"));
@@ -617,10 +663,10 @@ impl AppState {
 
     pub fn shutdown(&self) {
         let _ = self.automation.stop_automation();
-        let _ = self.recorder.stop_service();
         self.executor
             .stop_all_and_wait("退出软件", std::time::Duration::from_millis(500));
         let _ = self.executor.stop_listeners();
+        self.recorder.shutdown();
         self.console.info(">>> [系统] 正在关闭 SuperFaye Macro...");
     }
 }
@@ -755,6 +801,183 @@ fn write_frontend_log(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn state_for_scheme_tests(dir: &std::path::Path) -> AppState {
+        let paths = AppPaths {
+            project_root: dir.to_path_buf(),
+            webui_dir: dir.join("webui"),
+            macros_dir: dir.join("宏"),
+            appdata_dir: dir.join("appdata"),
+            webview_data_dir: dir.join("appdata/webview"),
+            automation_dir: dir.join("appdata/automation"),
+            templates_dir: dir.join("appdata/templates"),
+            logs_dir: dir.join("logs"),
+            interception_dll: dir.join("none.dll"),
+            param_config_path: dir.join("params.json"),
+            schemes_path: dir.join("schemes.json"),
+            group_lib_path: dir.join("groups.json"),
+            ai_config_path: dir.join("ai.json"),
+            assistant_db_path: dir.join("history.sqlite3"),
+        };
+        std::fs::create_dir(&paths.macros_dir).unwrap();
+        AppState::new(paths, Arc::new(RingConsole::default()))
+    }
+
+    #[test]
+    fn overlay_bridge_commands_round_trip_through_dispatch() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_for_scheme_tests(temp.path());
+
+        // Fresh defaults come back with the accepted ranges the settings page needs.
+        let got = state.dispatch("overlay_get_settings", vec![]);
+        assert_eq!(got["ok"], true);
+        assert_eq!(got["settings"]["layout"], "extended");
+        assert_eq!(got["settings"]["enabled"], false);
+        assert_eq!(got["limits"]["scale_max"], 2.4);
+        assert_eq!(got["status"]["subscribed"], false);
+
+        // A patch is persisted to webui_overlay.json in the project root.
+        let patched = state.dispatch(
+            "overlay_update_settings",
+            vec![json!({ "layout": "wide", "scale": 1.4, "theme": "cyan" })],
+        );
+        assert_eq!(patched["ok"], true);
+        assert_eq!(patched["settings"]["scale"], 1.4);
+        let stored: Value = serde_json::from_str(
+            &std::fs::read_to_string(temp.path().join("webui_overlay.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(stored["layout"], "wide");
+        assert_eq!(stored["theme"], "cyan");
+
+        // Unknown keys are rejected without touching the stored config.
+        let rejected = state.dispatch("overlay_update_settings", vec![json!({ "nope": 1 })]);
+        assert_eq!(rejected["ok"], false);
+        assert_eq!(state.dispatch("overlay_status", vec![])["settings"]["scale"], 1.4);
+
+        // Page size reports are accepted (they only drive native window sizing).
+        let sized = state.dispatch("overlay_page_size", vec![json!(512.0), json!(314.0)]);
+        assert_eq!(sized["ok"], true);
+
+        // Enabling without a native window must not panic or hang: the runtime
+        // subscribes to the hook hub and reports an honest status.
+        let enabled = state.dispatch("overlay_set_enabled", vec![json!(true)]);
+        assert_eq!(enabled["ok"], true);
+        assert_eq!(enabled["settings"]["enabled"], true);
+        assert_eq!(state.dispatch("overlay_release_keys", vec![])["ok"], true);
+
+        let disabled = state.dispatch("overlay_set_enabled", vec![json!(false)]);
+        assert_eq!(disabled["ok"], true);
+        assert_eq!(disabled["settings"]["enabled"], false);
+        assert_eq!(disabled["status"]["subscribed"], false);
+    }
+
+    #[test]
+    fn overlay_move_commands_report_missing_window_instead_of_panicking() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_for_scheme_tests(temp.path());
+        state.dispatch("overlay_set_enabled", vec![json!(true)]);
+        // Cancelling is idempotent and must always succeed.
+        assert_eq!(state.dispatch("overlay_cancel_move", vec![])["ok"], true);
+        for method in ["overlay_jump_to_cursor", "overlay_begin_move"] {
+            let res = state.dispatch(method, vec![]);
+            // No native window exists in tests: the command must fail cleanly.
+            assert_eq!(res["ok"], false, "{method} should report an error");
+            assert!(
+                res["error"].as_str().is_some_and(|e| e.contains("浮层窗口")),
+                "{method} must explain the missing window"
+            );
+        }
+        assert_eq!(state.dispatch("overlay_reset_position", vec![])["ok"], true);
+        assert_eq!(state.dispatch("overlay_reset_settings", vec![])["ok"], true);
+    }
+
+    #[test]
+    fn switching_by_create_or_duplicate_stops_running_macros() {
+        use std::time::{Duration, Instant};
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_for_scheme_tests(temp.path());
+        state.config.set_value("executor", "ENABLE_PRO_AUDIO", json!(false));
+        state.config.set_value("executor", "ENABLE_THREAD_CORE_BINDING", json!(false));
+        std::fs::write(state.paths.macros_dir.join("wait.json"), r#"[["wait",10000]]"#).unwrap();
+        for (operation, args) in [
+            ("create_scheme", vec![json!("New"), json!(true), json!(true)]),
+            ("duplicate_scheme", vec![json!(""), json!("Copy"), json!(true)]),
+        ] {
+            assert_eq!(state.dispatch("bind_macro", vec![json!("f6"), json!("宏/wait.json")])["ok"], true);
+            assert_eq!(state.dispatch("trigger_macro", vec![json!("f6")])["ok"], true);
+            assert_eq!(state.executor.active_macro_count(), 1);
+            let switched = state.dispatch(operation, args);
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while state.executor.active_macro_count() != 0 && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let active_count = state.executor.active_macro_count();
+            state.executor.stop_all_and_wait("test cleanup", Duration::from_secs(1));
+            assert_eq!(switched["switched"], true);
+            assert_eq!(active_count, 0, "{operation}");
+        }
+    }
+
+    #[test]
+    fn rename_and_delete_update_inactive_scheme_bindings_on_disk() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_for_scheme_tests(temp.path());
+        for name in ["old.json", "other.json"] {
+            std::fs::write(state.paths.macros_dir.join(name), "[]").unwrap();
+        }
+        let original = state.dispatch("list_schemes", vec![])["active"].clone();
+        assert_eq!(state.dispatch("bind_macro", vec![json!("f6"), json!("宏/old.json")])["ok"], true);
+        state.config.set_value("webui", "ALLOW_MULTI_MACRO_BIND_PER_KEY", json!(true));
+        for path in ["宏/old.json", "宏/other.json"] {
+            assert_eq!(state.dispatch("bind_macro", vec![json!("f7"), json!(path)])["ok"], true);
+        }
+        let copy = state.dispatch("duplicate_scheme", vec![json!(""), json!("Copy"), json!(false)]);
+        assert_eq!(copy["ok"], true);
+        let copy_id = copy["scheme"]["id"].clone();
+        assert_eq!(state.dispatch("rename_macro", vec![json!("宏/old.json"), json!("new.json")])["ok"], true);
+        assert_eq!(state.dispatch("switch_scheme", vec![copy_id])["ok"], true);
+        assert_eq!(state.config.get_macro_bindings()["f6"], json!(["宏/new.json"]));
+        let removed = state.dispatch("delete_macro", vec![json!("宏/new.json")]);
+        assert_eq!(removed["ok"], true);
+        assert_eq!(state.dispatch("switch_scheme", vec![original])["ok"], true);
+        let loaded = ConfigStore::load_or_default(&state.paths.param_config_path);
+        let _schemes = SchemeManager::load_or_init(&state.paths.schemes_path, &loaded);
+        let bindings = loaded.get_macro_bindings();
+        let runtime = loaded.get_macro_runtime_settings();
+        assert!(!bindings.contains_key("f6"));
+        assert!(!runtime.contains_key("f6"));
+        assert_eq!(bindings["f7"], json!(["宏/other.json"]));
+        assert!(runtime.contains_key("f7"));
+    }
+
+    #[test]
+    fn rejected_scheme_write_does_not_change_macro_files_or_bindings() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_for_scheme_tests(temp.path());
+        let path = state.paths.macros_dir.join("old.json");
+        std::fs::write(&path, "[]").unwrap();
+        let old = json!("宏/old.json");
+        assert_eq!(state.dispatch("bind_macro", vec![json!("f6"), old.clone()])["ok"], true);
+        let snapshot = state.config.snapshot();
+        let params = std::fs::read(&state.paths.param_config_path).unwrap();
+        std::fs::remove_file(&state.paths.schemes_path).unwrap();
+        std::fs::create_dir(&state.paths.schemes_path).unwrap();
+
+        for (method, args) in [
+            ("rename_macro", vec![old.clone(), json!("new.json")]),
+            ("delete_macro", vec![old.clone()]),
+            ("bind_macro", vec![json!("f7"), old]),
+            ("update_binding_runtime", vec![json!("f6"), json!(3), json!("parallel_trigger")]),
+            ("unbind_macro", vec![json!("f6")]),
+        ] {
+            assert_eq!(state.dispatch(method, args)["ok"], false, "{method}");
+            assert!(state.config.snapshot() == snapshot, "{method}");
+            assert!(path.is_file(), "{method}");
+            assert!(!state.paths.macros_dir.join("new.json").exists(), "{method}");
+        }
+        assert_eq!(std::fs::read(&state.paths.param_config_path).unwrap(), params);
+    }
 
     #[test]
     fn stop_all_button_and_hotkey_stop_automation() {

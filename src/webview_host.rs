@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tao::dpi::LogicalSize;
+use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
-use tao::platform::windows::WindowExtWindows;
+use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 use tao::window::{Icon, Window, WindowBuilder};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::HiDpi::{
@@ -16,13 +16,15 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_LOADFROMFILE, LoadImageW, SM_CXICON,
-    SM_CXSMICON, SendMessageW, WM_SETICON,
+    GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_LOADFROMFILE, LoadImageW, MB_ICONERROR,
+    MB_OK, MessageBoxW, SM_CXICON, SM_CXSMICON, SendMessageW, WM_SETICON,
 };
 use windows::core::{HSTRING, w};
 use wry::{WebContext, WebViewBuilder};
 
 use crate::bridge::AppState;
+use crate::overlay::runtime::OverlayRuntime;
+use crate::overlay::window as overlay_window;
 
 const BRIDGE_INIT_SCRIPT: &str = r#"
 (function () {
@@ -128,6 +130,10 @@ const BRIDGE_INIT_SCRIPT: &str = r#"
 pub enum UserEvent {
     EvalJs(String),
     AutostartListeners,
+    /// Settings or geometry changed: re-apply the native window and page config.
+    OverlaySync,
+    /// Draw the newest input state in the overlay webview.
+    OverlayFrame,
 }
 
 #[derive(Debug, Deserialize)]
@@ -150,6 +156,15 @@ pub fn init_windows_process_ui() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = SetCurrentProcessExplicitAppUserModelID(w!("SuperFaye.Macro"));
+    }
+}
+
+/// Show a native Win32 error dialog when GUI startup fails (useful under `windows_subsystem = "windows"`).
+pub fn show_error_dialog(title: &str, message: &str) {
+    let title_h = HSTRING::from(title);
+    let msg_h = HSTRING::from(message);
+    unsafe {
+        let _ = MessageBoxW(None, &msg_h, &title_h, MB_OK | MB_ICONERROR);
     }
 }
 
@@ -453,9 +468,172 @@ fn eval_script_with_retry(webview: &wry::WebView, script: &str) -> Result<(), St
     Err(last_err.unwrap_or_else(|| "evaluate_script failed".to_string()))
 }
 
+/// JS bridge IPC handler for the main window.
+fn make_ipc_handler(
+    state: Arc<AppState>,
+    proxy: EventLoopProxy<UserEvent>,
+    runtime: tokio::runtime::Handle,
+) -> impl Fn(wry::http::Request<String>) + 'static {
+    move |req: wry::http::Request<String>| {
+        let body = req.body().clone();
+        let call: IpcCall = match serde_json::from_str(&body) {
+            Ok(c) => c,
+            Err(err) => {
+                state
+                    .console
+                    .warn(format!("[Bridge] IPC JSON 解析失败: {err}"));
+                return;
+            }
+        };
+        let st = Arc::clone(&state);
+        let px = proxy.clone();
+        runtime.spawn_blocking(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                st.dispatch(&call.method, call.args)
+            }));
+            let script = match result {
+                Ok(val) => build_resolve_script(call.id, true, &val),
+                Err(_) => build_resolve_script(
+                    call.id,
+                    false,
+                    &Value::String(format!("内部异常: {}", call.method)),
+                ),
+            };
+            if px.send_event(UserEvent::EvalJs(script)).is_err() {
+                st.console.warn(format!(
+                    "[Bridge] send_event 失败: 事件循环已关闭 ({})",
+                    call.method
+                ));
+            }
+        });
+    }
+}
+
+/// IPC handler for the overlay page: fire-and-forget.
+///
+/// The overlay only reports its measured size, so it must not push a resolve
+/// script into the main window's bridge (that would answer an unknown call id).
+fn make_overlay_ipc_handler(runtime: Arc<OverlayRuntime>) -> impl Fn(wry::http::Request<String>) {
+    move |req: wry::http::Request<String>| {
+        let Ok(call) = serde_json::from_str::<IpcCall>(req.body()) else {
+            return;
+        };
+        if call.method == "overlay_page_size"
+            && let [width, height] = call.args.as_slice()
+            && let (Some(width), Some(height)) = (width.as_f64(), height.as_f64())
+        {
+            runtime.set_base_size(width, height);
+        }
+    }
+}
+
+/// Size, place, raise and (un)hide the overlay window from current settings.
+fn overlay_apply_geometry(window: &Window, runtime: &OverlayRuntime) {
+    let settings = runtime.settings();
+    let Some((base_w, base_h)) = runtime.base_size() else {
+        return;
+    };
+    let scale_factor = window.scale_factor();
+    let width = (base_w * settings.scale * scale_factor).ceil() as u32;
+    let height = (base_h * settings.scale * scale_factor).ceil() as u32;
+    window.set_inner_size(PhysicalSize::new(width, height));
+
+    let (x, y) = match (settings.pos_x, settings.pos_y) {
+        (Some(x), Some(y)) => (x, y),
+        _ => overlay_window::anchored_position(
+            &settings.anchor,
+            settings.offset_x,
+            settings.offset_y,
+            width as i32,
+            height as i32,
+            scale_factor,
+        ),
+    };
+    if !runtime.is_dragging() {
+        window.set_outer_position(PhysicalPosition::new(x, y));
+    }
+    let _ = window.set_ignore_cursor_events(settings.click_through && !runtime.is_dragging());
+    window.set_visible(settings.enabled && settings.visible && settings.has_visible_keys());
+}
+
+/// Wake the renderer at most once per tick, without building frames while idle.
+fn spawn_overlay_pump(runtime: Arc<OverlayRuntime>, proxy: EventLoopProxy<UserEvent>) {
+    std::thread::spawn(move || {
+        loop {
+            let shown = runtime.should_render();
+            std::thread::sleep(Duration::from_millis(if shown { 16 } else { 120 }));
+            if shown && runtime.queue_frame() && proxy.send_event(UserEvent::OverlayFrame).is_err()
+            {
+                break;
+            }
+        }
+    });
+}
+
+/// The overlay window plus its webview.
+///
+/// `webview` is declared first so it is dropped before the window it renders into.
+struct OverlayShell {
+    webview: wry::WebView,
+    window: Window,
+}
+
+/// Create the transparent, always-on-top, click-through overlay window.
+///
+/// Called at startup only when the overlay is enabled, and again from the event
+/// loop when the user turns it on, so a disabled overlay costs no WebView2 process.
+fn create_overlay_shell(
+    target: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
+    state: &Arc<AppState>,
+) -> Result<OverlayShell, String> {
+    let path = state.paths.webui_dir.join("keyoverlay.html");
+    let html = std::fs::read_to_string(&path)
+        .map_err(|err| format!("读取浮层页面 {} 失败: {err}", path.display()))?;
+    let settings = state.overlay.settings();
+    let (fallback_w, fallback_h) = settings.fallback_window_size();
+    let window = WindowBuilder::new()
+        .with_title("SuperFaye Overlay")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_undecorated_shadow(false)
+        .with_resizable(false)
+        .with_skip_taskbar(true)
+        .with_always_on_top(true)
+        .with_focused(false)
+        .with_focusable(false)
+        .with_visible(false)
+        .with_inner_size(LogicalSize::new(fallback_w.max(1.0), fallback_h.max(1.0)))
+        .build(target)
+        .map_err(|e| format!("创建浮层窗口失败: {e}"))?;
+    let webview = WebViewBuilder::new()
+        .with_transparent(true)
+        .with_html(html)
+        .with_focused(false)
+        .with_devtools(false)
+        .with_initialization_script(format!(
+            "window.__overlayInitialConfig = {}",
+            state.overlay.page_config()
+        ))
+        .with_ipc_handler(make_overlay_ipc_handler(Arc::clone(&state.overlay)))
+        .build(&window)
+        .map_err(|e| format!("初始化浮层 WebView2 失败: {e}"))?;
+
+    let hwnd = window.hwnd() as isize;
+    state.overlay.set_hwnd(hwnd);
+    Ok(OverlayShell { webview, window })
+}
+
 /// Launch the desktop WebView2 host window and run the native event loop.
 pub fn run_desktop_app(state: Arc<AppState>) -> Result<(), String> {
     init_windows_process_ui();
+
+    let index_html = state.paths.webui_dir.join("index.html");
+    if !index_html.is_file() {
+        return Err(format!(
+            "找不到前端界面文件 {}。\n\n请确认 webui 目录与 superfaye-macro.exe 位于同一目录，或从 GitHub Releases 下载完整便携包。",
+            index_html.display()
+        ));
+    }
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy: EventLoopProxy<UserEvent> = event_loop.create_proxy();
@@ -479,8 +657,6 @@ pub fn run_desktop_app(state: Arc<AppState>) -> Result<(), String> {
     let attachments_dir = crate::assistant::attachments::stage_root(&state.paths);
     let override_icon_png = (icons.png_path != webui_dir.join("assets").join("icon.png"))
         .then(|| icons.png_path.clone());
-    let rpc_state = Arc::clone(&state);
-    let rpc_proxy = proxy.clone();
     let mut ipc_runtime = Some(
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -508,50 +684,43 @@ pub fn run_desktop_app(state: Arc<AppState>) -> Result<(), String> {
                 &req.uri().to_string(),
             )
         })
-        .with_ipc_handler(move |req| {
-            let body = req.body().clone();
-            let call: IpcCall = match serde_json::from_str(&body) {
-                Ok(c) => c,
-                Err(err) => {
-                    rpc_state
-                        .console
-                        .warn(format!("[Bridge] IPC JSON 解析失败: {err}"));
-                    return;
-                }
-            };
-            let st = Arc::clone(&rpc_state);
-            let px = rpc_proxy.clone();
-            rpc_rt.spawn_blocking(move || {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    st.dispatch(&call.method, call.args)
-                }));
-                let script = match result {
-                    Ok(val) => build_resolve_script(call.id, true, &val),
-                    Err(_) => build_resolve_script(
-                        call.id,
-                        false,
-                        &Value::String(format!("内部异常: {}", call.method)),
-                    ),
-                };
-                if px.send_event(UserEvent::EvalJs(script)).is_err() {
-                    st.console.warn(format!(
-                        "[Bridge] send_event 失败: 事件循环已关闭 ({})",
-                        call.method
-                    ));
-                }
-            });
-        })
+        .with_ipc_handler(make_ipc_handler(
+            Arc::clone(&state),
+            proxy.clone(),
+            rpc_rt.clone(),
+        ))
         .with_navigation_handler(|uri| navigation_allowed(&uri))
         .build(&window)
-        .map_err(|e| format!("初始化 WebView2 失败: {e}"))?;
+        .map_err(|e| {
+            format!(
+                "初始化 WebView2 失败: {e}\n\n请确认系统已安装 Microsoft Edge WebView2 Runtime（可运行 start.bat 或 setup-env.bat 自动安装，或前往微软官网安装 Evergreen 运行时）。"
+            )
+        })?;
+
+    // ── Key/mouse overlay: transparent, always-on-top, click-through window ──
+    // Created lazily: a disabled overlay must not spawn an extra WebView2 process.
+    state.overlay.attach_proxy(proxy.clone());
+    let mut overlay: Option<OverlayShell> = None;
+    let mut overlay_id = None;
+    if state.overlay.settings().enabled {
+        match create_overlay_shell(&event_loop, &state) {
+            Ok(shell) => {
+                overlay_id = Some(shell.window.id());
+                overlay = Some(shell);
+            }
+            Err(err) => state.console.warn(format!("[浮层] {err}")),
+        }
+    }
 
     let startup_proxy = proxy.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(1500));
         let _ = startup_proxy.send_event(UserEvent::AutostartListeners);
     });
+    spawn_overlay_pump(Arc::clone(&state.overlay), proxy.clone());
 
-    event_loop.run(move |event, _, control_flow| {
+    let overlay_state = Arc::clone(&state);
+    event_loop.run(move |event, event_loop_target, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
             Event::NewEvents(StartCause::Init) => {}
@@ -564,19 +733,70 @@ pub fn run_desktop_app(state: Arc<AppState>) -> Result<(), String> {
                 let st = Arc::clone(&state);
                 std::thread::spawn(move || st.autostart_listeners());
             }
+            Event::UserEvent(UserEvent::OverlaySync) => {
+                let want = overlay_state.overlay.settings();
+                if want.enabled && overlay.is_none() {
+                    match create_overlay_shell(event_loop_target, &overlay_state) {
+                        Ok(shell) => {
+                            overlay_id = Some(shell.window.id());
+                            overlay = Some(shell);
+                        }
+                        Err(err) => overlay_state.console.warn(format!("[浮层] {err}")),
+                    }
+                } else if !want.enabled && overlay.is_some() {
+                    // Disabling frees the webview instead of hiding a live process.
+                    overlay_state.overlay.set_hwnd(0);
+                    overlay = None;
+                    overlay_id = None;
+                }
+                if let Some(shell) = overlay.as_ref()
+                    && overlay_state.overlay.base_size().is_some()
+                {
+                    overlay_apply_geometry(&shell.window, &overlay_state.overlay);
+                    let config = overlay_state.overlay.page_config();
+                    let _ = shell.webview.evaluate_script(&format!("window.__overlayBootstrap({config})"));
+                    overlay_state.overlay.mark_sent(0);
+                }
+            }
+            Event::UserEvent(UserEvent::OverlayFrame) => {
+                if let Some(shell) = overlay.as_ref()
+                    && overlay_state.overlay.should_render()
+                    && let Some((rev, script)) = overlay_state.overlay.next_frame_script()
+                    && shell.webview.evaluate_script(&script).is_ok()
+                {
+                    overlay_state.overlay.mark_sent(rev);
+                }
+                overlay_state.overlay.finish_frame();
+            }
             Event::WindowEvent {
+                window_id,
+                event: WindowEvent::ScaleFactorChanged { .. },
+                ..
+            } if Some(window_id) == overlay_id => {
+                overlay_state.overlay.notify();
+            }
+            Event::WindowEvent {
+                window_id,
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                let _ = eval_script_with_retry(
-                    &webview,
-                    "try{window.__rustBridgeRejectAll&&window.__rustBridgeRejectAll('窗口正在关闭')}catch(_e){}",
-                );
-                state.shutdown();
-                if let Some(rt) = ipc_runtime.take() {
-                    rt.shutdown_timeout(Duration::from_millis(800));
+                if Some(window_id) == overlay_id {
+                    // The overlay is a tool window: closing it only hides it.
+                    if let Err(err) = overlay_state.overlay.update_settings(&serde_json::json!({ "visible": false })) {
+                        state.console.warn(format!("[浮层] {err}"));
+                    }
+                } else {
+                    let _ = eval_script_with_retry(
+                        &webview,
+                        "try{window.__rustBridgeRejectAll&&window.__rustBridgeRejectAll('窗口正在关闭')}catch(_e){}",
+                    );
+                    overlay_state.overlay.cancel_drag();
+                    state.shutdown();
+                    if let Some(rt) = ipc_runtime.take() {
+                        rt.shutdown_timeout(Duration::from_millis(800));
+                    }
+                    *control_flow = ControlFlow::Exit;
                 }
-                *control_flow = ControlFlow::Exit;
             }
             _ => {}
         }

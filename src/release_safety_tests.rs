@@ -248,12 +248,19 @@ fn assistant_defaults_are_blank_and_ssrf_is_blocked() {
 fn webui_html_has_csp_and_no_external_cdn_links() {
     let index_html = include_str!("../webui/index.html");
     let auto_html = include_str!("../webui/automation_editor.html");
+    let overlay_html = include_str!("../webui/keyoverlay.html");
 
-    for (name, html) in [("index.html", index_html), ("automation_editor.html", auto_html)] {
-        assert!(
-            html.contains("http-equiv=\"Content-Security-Policy\""),
-            "{name} missing CSP meta header"
-        );
+    for (name, html) in [
+        ("index.html", index_html),
+        ("automation_editor.html", auto_html),
+        ("keyoverlay.html", overlay_html),
+    ] {
+        if name != "keyoverlay.html" {
+            assert!(
+                html.contains("http-equiv=\"Content-Security-Policy\""),
+                "{name} missing CSP meta header"
+            );
+        }
         let lower = html.to_ascii_lowercase();
         for forbidden in [
             "fonts.googleapis.com",
@@ -321,7 +328,17 @@ fn repository_source_and_docs_contain_no_sensitive_local_references() {
     ];
 
     let mut targets: Vec<PathBuf> = Vec::new();
-    for file in ["README.md", "Cargo.toml", "build.rs", "build.bat", "start.bat", ".gitignore"] {
+    for file in [
+        "README.md",
+        "Cargo.toml",
+        "build.rs",
+        "build.bat",
+        "start.bat",
+        "setup-env.bat",
+        "create-shortcut.bat",
+        ".gitignore",
+        ".gitattributes",
+    ] {
         let p = root.join(file);
         if p.is_file() {
             targets.push(p);
@@ -339,13 +356,16 @@ fn repository_source_and_docs_contain_no_sensitive_local_references() {
                 collect_dir(&p, out);
             } else if p.is_file() {
                 let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
-                if matches!(ext.as_str(), "rs" | "js" | "mjs" | "css" | "html" | "json" | "md" | "toml") {
+                if matches!(
+                    ext.as_str(),
+                    "rs" | "js" | "mjs" | "css" | "html" | "json" | "md" | "toml" | "bat" | "ps1" | "yml" | "yaml"
+                ) {
                     out.push(p);
                 }
             }
         }
     }
-    for sub in ["assets", "src", "webui"] {
+    for sub in ["assets", "src", "webui", ".github"] {
         collect_dir(&root.join(sub), &mut targets);
     }
 

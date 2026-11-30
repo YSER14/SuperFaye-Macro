@@ -241,17 +241,17 @@ impl ConfigStore {
             .unwrap_or_else(|| default.to_string())
     }
 
+    #[cfg(test)]
     pub fn set_value(&self, section: &str, key: &str, val: Value) {
-        let mut guard = self.values.write();
-        let entry = guard
-            .entry(section.to_string())
-            .or_insert_with(|| Value::Object(Map::new()));
-        if !entry.is_object() {
-            *entry = Value::Object(Map::new());
-        }
-        if let Some(obj) = entry.as_object_mut() {
-            obj.insert(key.to_string(), val);
-        }
+        let mut values = self.values.write();
+        set_param(&mut values, section.into(), key.into(), val);
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+
+    pub(crate) fn set_binding_state(&self, bindings: Map<String, Value>, runtime: Map<String, Value>) {
+        let mut values = self.values.write();
+        set_param(&mut values, "executor".into(), "MACRO_BINDINGS".into(), Value::Object(bindings));
+        set_param(&mut values, "executor".into(), "MACRO_RUNTIME_SETTINGS".into(), Value::Object(runtime));
         self.revision.fetch_add(1, Ordering::Release);
     }
 
@@ -280,18 +280,10 @@ impl ConfigStore {
             .unwrap_or_default()
     }
 
-    pub fn set_macro_bindings(&self, map: Map<String, Value>) {
-        self.set_value("executor", "MACRO_BINDINGS", Value::Object(map));
-    }
-
     pub fn get_macro_runtime_settings(&self) -> Map<String, Value> {
         self.get_value("executor", "MACRO_RUNTIME_SETTINGS")
             .and_then(|v| v.as_object().cloned())
             .unwrap_or_default()
-    }
-
-    pub fn set_macro_runtime_settings(&self, map: Map<String, Value>) {
-        self.set_value("executor", "MACRO_RUNTIME_SETTINGS", Value::Object(map));
     }
 
     pub fn snapshot(&self) -> Map<String, Value> {
@@ -299,14 +291,26 @@ impl ConfigStore {
     }
 
     pub fn save_to_disk(&self, path: &Path) -> Result<(), String> {
-        let envelope = json!({
-            "version": 1,
-            "updated_at": Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-            "values": self.snapshot(),
-        });
-        let text = serde_json::to_string_pretty(&envelope)
-            .map_err(|e| format!("序列化参数配置失败: {e}"))?;
-        write_text_atomic(path, &(text + "\n"))
+        let values = self.values.read();
+        write_params(path, &values)
+    }
+
+    fn update_values(
+        &self,
+        path: Option<&Path>,
+        update: impl FnOnce(&mut Map<String, Value>),
+    ) -> Result<(), String> {
+        let mut values = self.values.write();
+        if let Some(path) = path {
+            let mut updated = values.clone();
+            update(&mut updated);
+            write_params(path, &updated)?;
+            *values = updated;
+        } else {
+            update(&mut values);
+        }
+        self.revision.fetch_add(1, Ordering::Release);
+        Ok(())
     }
 
     pub fn build_global_params_response(&self, config_path: &Path) -> Value {
@@ -435,26 +439,13 @@ impl ConfigStore {
             }
         }
 
-        {
-            let mut values = self.values.write();
+        let path = save_to_disk.then_some(config_path);
+        if let Err(err) = self.update_values(path, |values| {
             for (section, key, coerced) in staged {
-                let target_sec = values
-                    .entry(section)
-                    .or_insert_with(|| Value::Object(Map::new()));
-                if !target_sec.is_object() {
-                    *target_sec = Value::Object(Map::new());
-                }
-                if let Some(target_map) = target_sec.as_object_mut() {
-                    target_map.insert(key, coerced);
-                }
+                set_param(values, section, key, coerced);
             }
-            self.revision.fetch_add(1, Ordering::Release);
-        }
-
-        if save_to_disk {
-            if let Err(err) = self.save_to_disk(config_path) {
-                return err_detail("更新全局参数失败", err);
-            }
+        }) {
+            return err_detail("更新全局参数失败", err);
         }
         ok_fields([
             ("message", json!("参数更新完成")),
@@ -495,31 +486,32 @@ impl ConfigStore {
         let Some(obj) = payload.as_object() else {
             return err_msg("参数必须为对象");
         };
-        if let Some(v) = obj.get("speed_factor").and_then(|x| x.as_f64()) {
-            self.set_value("executor", "EXEC_SPEED_FACTOR", json!(v.max(0.05)));
-        }
-        if let Some(v) = obj.get("random_enabled") {
-            if let Ok(b) = coerce_param_value("bool", v) {
-                self.set_value("executor", "ENABLE_RUNTIME_RANDOM_OFFSET", b);
+        let result = self.update_values(Some(config_path), |values| {
+            let mut set = |key: &str, value| set_param(values, "executor".into(), key.into(), value);
+            if let Some(v) = obj.get("speed_factor").and_then(Value::as_f64) {
+                set("EXEC_SPEED_FACTOR", json!(v.max(0.05)));
             }
-        }
-        if let Some(v) = obj.get("random_min_ms").and_then(|x| x.as_f64()) {
-            self.set_value("executor", "RUNTIME_RANDOM_OFFSET_MIN_MS", json!(v));
-        }
-        if let Some(v) = obj.get("random_max_ms").and_then(|x| x.as_f64()) {
-            self.set_value("executor", "RUNTIME_RANDOM_OFFSET_MAX_MS", json!(v));
-        }
-        if let Some(v) = obj.get("low_cpu_enabled") {
-            if let Ok(b) = coerce_param_value("bool", v) {
-                self.set_value("executor", "ENABLE_LOW_CPU_EXECUTION", b);
+            for (field, key) in [
+                ("random_min_ms", "RUNTIME_RANDOM_OFFSET_MIN_MS"),
+                ("random_max_ms", "RUNTIME_RANDOM_OFFSET_MAX_MS"),
+            ] {
+                if let Some(v) = obj.get(field).and_then(Value::as_f64) {
+                    set(key, json!(v));
+                }
             }
-        }
-        if let Some(v) = obj.get("low_cpu_time_period") {
-            if let Ok(b) = coerce_param_value("bool", v) {
-                self.set_value("executor", "LOW_CPU_ENABLE_TIME_PERIOD", b);
+            for (field, key) in [
+                ("random_enabled", "ENABLE_RUNTIME_RANDOM_OFFSET"),
+                ("low_cpu_enabled", "ENABLE_LOW_CPU_EXECUTION"),
+                ("low_cpu_time_period", "LOW_CPU_ENABLE_TIME_PERIOD"),
+            ] {
+                if let Some(v) = obj.get(field)
+                    && let Ok(b) = coerce_param_value("bool", v)
+                {
+                    set(key, b);
+                }
             }
-        }
-        if let Err(err) = self.save_to_disk(config_path) {
+        });
+        if let Err(err) = result {
             return err_detail("保存运行时配置失败", err);
         }
         self.get_macro_runtime_profile()
@@ -623,6 +615,27 @@ impl ConfigStore {
     }
 }
 
+fn set_param(values: &mut Map<String, Value>, section: String, key: String, value: Value) {
+    let entry = values.entry(section).or_insert_with(|| Value::Object(Map::new()));
+    if !entry.is_object() {
+        *entry = Value::Object(Map::new());
+    }
+    if let Some(fields) = entry.as_object_mut() {
+        fields.insert(key, value);
+    }
+}
+
+fn write_params(path: &Path, values: &Map<String, Value>) -> Result<(), String> {
+    let envelope = json!({
+        "version": 1,
+        "updated_at": Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        "values": values,
+    });
+    let text = serde_json::to_string_pretty(&envelope)
+        .map_err(|e| format!("序列化参数配置失败: {e}"))?;
+    write_text_atomic(path, &(text + "\n"))
+}
+
 fn extract_param_values(parsed: &Value) -> Option<&Map<String, Value>> {
     let obj = parsed.as_object()?;
     if let Some(inner) = obj.get("values").and_then(|v| v.as_object()) {
@@ -713,6 +726,32 @@ mod tests {
             before_interception
         );
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn failed_config_write_leaves_runtime_and_revision_unchanged() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("params.json");
+        let store = ConfigStore::load_or_default(&path);
+        std::fs::create_dir(&path).unwrap();
+        let before = store.snapshot();
+        let before_rev = store.revision();
+        let before_hot = store.hot_snapshot();
+
+        let result = store.update_global_params(
+            &json!({"recorder": {"ENABLE_RECORD_TRACK": !before_hot.rec_enable_track}}),
+            true,
+            &path,
+        );
+        assert_eq!(result["ok"], false);
+        let result = store.update_macro_runtime_profile(
+            &json!({"speed_factor": 2.75, "low_cpu_enabled": false}),
+            &path,
+        );
+        assert_eq!(result["ok"], false);
+        assert!(store.snapshot() == before, "failed saves changed the live configuration");
+        assert_eq!(store.revision(), before_rev);
+        assert!(Arc::ptr_eq(&store.hot_snapshot(), &before_hot));
     }
 
     #[test]

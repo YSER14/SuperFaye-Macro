@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use chrono::Local;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::bridge::config_store::{ConfigStore, VALID_RUNNING_PRESS_MODES};
 use crate::bridge::schemes::SchemeManager;
@@ -211,37 +211,17 @@ pub fn rename_macro(
     if new_abs.exists() && new_abs != old_abs {
         return err_msg("同名宏文件已存在");
     }
-    if let Err(err) = std::fs::rename(&old_abs, &new_abs) {
-        return err_detail("重命名失败", err.to_string());
-    }
-
-    let old_key = paths.to_rel_slash(&old_abs);
     let new_key = paths.to_rel_slash(&new_abs);
-    config.with_binding_lock(|| {
-        let mut bindings = config.get_macro_bindings();
-        let mut changed = false;
-        for (_trigger, val) in bindings.iter_mut() {
-            let updated: Vec<Value> = normalize_binding_paths(val)
-                .into_iter()
-                .map(|p| {
-                    if normalize_rel(&p).eq_ignore_ascii_case(&old_key) {
-                        changed = true;
-                        Value::String(new_key.clone())
-                    } else {
-                        Value::String(p)
-                    }
-                })
-                .collect();
-            *val = Value::Array(updated);
+    let updated = schemes.update_macro_references(paths, config, &old_abs, Some(&new_key), || {
+        if new_abs != old_abs && new_abs.exists() {
+            return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "同名宏文件已存在"));
         }
-        if changed {
-            config.set_macro_bindings(bindings);
-            let _ = config.save_to_disk(&paths.param_config_path);
-            schemes.sync_from_config(&paths.schemes_path, config);
-        }
+        std::fs::rename(&old_abs, &new_abs)
     });
-
-    ok_fields([("path", json!(new_key))])
+    match updated {
+        Ok(warning) => ok_fields([("path", json!(new_key)), ("warning", json!(warning))]),
+        Err(err) => err_detail("重命名失败", err),
+    }
 }
 
 pub fn delete_macro(
@@ -259,45 +239,13 @@ pub fn delete_macro(
     }
     let safe_rel_path = paths.to_rel_slash(&abs);
 
-    if let Err(err) = std::fs::remove_file(&abs) {
-        return err_detail("删除失败", err.to_string());
-    }
-
-    config.with_binding_lock(|| {
-        let bindings = config.get_macro_bindings();
-        let mut runtime = config.get_macro_runtime_settings();
-        let mut updated_bindings = Map::new();
-        let mut changed = false;
-
-        for (trigger, val) in bindings.into_iter() {
-            let orig = normalize_binding_paths(&val);
-            let kept: Vec<String> = orig
-                .iter()
-                .filter(|p| !normalize_rel(p).eq_ignore_ascii_case(&safe_rel_path))
-                .cloned()
-                .collect();
-            if kept.len() != orig.len() {
-                changed = true;
-            }
-            if kept.is_empty() {
-                runtime.remove(&trigger);
-            } else {
-                updated_bindings.insert(
-                    trigger,
-                    Value::Array(kept.into_iter().map(Value::String).collect()),
-                );
-            }
-        }
-
-        if changed {
-            config.set_macro_bindings(updated_bindings);
-            config.set_macro_runtime_settings(runtime);
-            let _ = config.save_to_disk(&paths.param_config_path);
-            schemes.sync_from_config(&paths.schemes_path, config);
-        }
+    let updated = schemes.update_macro_references(paths, config, &abs, None, || {
+        std::fs::remove_file(&abs)
     });
-
-    ok_fields([("path", json!(safe_rel_path))])
+    match updated {
+        Ok(warning) => ok_fields([("path", json!(safe_rel_path)), ("warning", json!(warning))]),
+        Err(err) => err_detail("删除失败", err),
+    }
 }
 
 pub fn import_macros_from_folder(paths: &AppPaths, folder_path: &str) -> Value {
@@ -470,14 +418,13 @@ pub fn bind_macro(
             }),
         );
 
-        config.set_macro_bindings(bindings);
-        config.set_macro_runtime_settings(runtime);
-        if let Err(err) = config.save_to_disk(&paths.param_config_path) {
-            return err_detail("绑定宏失败", err);
-        }
-        schemes.sync_from_config(&paths.schemes_path, config);
+        let warning = match schemes.replace_active_bindings(paths, config, bindings, runtime) {
+            Ok(warning) => warning,
+            Err(err) => return err_detail("绑定宏失败", err),
+        };
 
         ok_fields([
+            ("warning", json!(warning)),
             ("trigger", json!(key)),
             ("macro_path", json!(macro_path)),
             ("macro_paths", json!(new_paths)),
@@ -527,11 +474,13 @@ pub fn update_binding_runtime(
                 "running_press_mode": mode,
             }),
         );
-        config.set_macro_runtime_settings(runtime);
-        let _ = config.save_to_disk(&paths.param_config_path);
-        schemes.sync_from_config(&paths.schemes_path, config);
+        let warning = match schemes.replace_active_bindings(paths, config, bindings, runtime) {
+            Ok(warning) => warning,
+            Err(err) => return err_detail("更新绑定运行设置失败", err),
+        };
 
         ok_fields([
+            ("warning", json!(warning)),
             ("trigger", json!(key)),
             ("repeat", json!(repeat_clamped)),
             ("running_press_mode", json!(mode)),
@@ -552,11 +501,10 @@ pub fn unbind_macro(
         let mut runtime = config.get_macro_runtime_settings();
         bindings.remove(&key);
         runtime.remove(&key);
-        config.set_macro_bindings(bindings);
-        config.set_macro_runtime_settings(runtime);
-        let _ = config.save_to_disk(&paths.param_config_path);
-        schemes.sync_from_config(&paths.schemes_path, config);
-        ok_fields([("trigger", json!(key))])
+        match schemes.replace_active_bindings(paths, config, bindings, runtime) {
+            Ok(warning) => ok_fields([("trigger", json!(key)), ("warning", json!(warning))]),
+            Err(err) => err_detail("解绑宏失败", err),
+        }
     })
 }
 
@@ -579,10 +527,6 @@ pub fn normalize_binding_paths(value: &Value) -> Vec<String> {
         }
     }
     out
-}
-
-fn normalize_rel(s: &str) -> String {
-    s.trim().replace('\\', "/")
 }
 
 fn resolve_macro_path(paths: &AppPaths, rel_path: &str) -> Result<PathBuf, String> {

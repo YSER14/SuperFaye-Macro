@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -6,6 +7,7 @@ use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MacroSourceKind {
+    JsonRows,
     Xmbc,
     RazerXml,
     LogitechLua,
@@ -16,6 +18,7 @@ pub enum MacroSourceKind {
 impl MacroSourceKind {
     pub fn code(self) -> &'static str {
         match self {
+            Self::JsonRows => "json_rows",
             Self::Xmbc => "xmbc",
             Self::RazerXml => "razer_xml",
             Self::LogitechLua => "logitech_lua",
@@ -26,6 +29,7 @@ impl MacroSourceKind {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::JsonRows => "JSON 宏行",
             Self::Xmbc => "X-Mouse (XMBC)",
             Self::RazerXml => "雷蛇 Synapse XML",
             Self::LogitechLua => "罗技 Lua 脚本",
@@ -36,6 +40,7 @@ impl MacroSourceKind {
 
     pub fn error_subject(self) -> &'static str {
         match self {
+            Self::JsonRows => "JSON 宏行",
             Self::Xmbc => "XMBC 宏",
             Self::RazerXml => "雷蛇宏",
             Self::LogitechLua => "罗技 Lua 宏",
@@ -44,6 +49,10 @@ impl MacroSourceKind {
         }
     }
 }
+
+static NATIVE_JSON_ROWS_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"^(?:\s*//[^\n]*\n)*\s*\[\s*(?://|\]\s*(?://|$)|\[\s*(?:"|\]|//))"#).unwrap()
+});
 
 static RAZER_XML_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)<\s*(MacroEvent|MacroEvents|KeyEvent|MouseEvent|MouseMovement)\b").unwrap()
@@ -64,6 +73,10 @@ pub fn detect_macro_source_kind(raw: &str) -> MacroSourceKind {
     let trimmed = raw.trim().trim_start_matches('\u{feff}');
     if trimmed.is_empty() {
         return MacroSourceKind::Xmbc;
+    }
+
+    if NATIVE_JSON_ROWS_RE.is_match(trimmed) {
+        return MacroSourceKind::JsonRows;
     }
 
     if (trimmed.starts_with('{') || trimmed.starts_with('['))
@@ -1926,7 +1939,7 @@ enum LuaExpr {
 
 #[derive(Debug, Clone)]
 enum LuaStmt {
-    Assign { names: Vec<String>, values: Vec<LuaExpr> },
+    Assign { local: bool, names: Vec<String>, values: Vec<LuaExpr> },
     Call(String, Vec<LuaExpr>),
     FuncDef { name: String, params: Vec<String>, body: Vec<LuaStmt> },
     ForNum {
@@ -2044,7 +2057,7 @@ impl<'a> LuaParser<'a> {
             } else {
                 Vec::new()
             };
-            return Ok(LuaStmt::Assign { names, values });
+            return Ok(LuaStmt::Assign { local: true, names, values });
         }
 
         if self.eat_kw("function") {
@@ -2188,7 +2201,7 @@ impl<'a> LuaParser<'a> {
         }
         if self.eat_sym("=") {
             let values = self.parse_expr_list()?;
-            return Ok(LuaStmt::Assign { names, values });
+            return Ok(LuaStmt::Assign { local: false, names, values });
         }
 
         Err(format!("无法解析的 Lua 语句：{:?}", self.peek()))
@@ -2413,12 +2426,16 @@ impl<'a> LuaParser<'a> {
     }
 }
 
+const MAX_LUA_EVALUATED_STATEMENTS: usize = 100_000;
+
 struct LuaEval {
     vars: HashMap<String, LuaVal>,
     funcs: HashMap<String, (Vec<String>, Vec<LuaStmt>)>,
     warnings: Vec<String>,
     strict: bool,
     depth: usize,
+    remaining_statements: usize,
+    truncation: Option<String>,
 }
 
 impl LuaEval {
@@ -2429,11 +2446,20 @@ impl LuaEval {
             warnings: Vec::new(),
             strict,
             depth: 0,
+            remaining_statements: MAX_LUA_EVALUATED_STATEMENTS,
+            truncation: None,
         }
     }
 
     fn warn(&mut self, msg: impl Into<String>) {
         add_warn(&mut self.warnings, msg);
+    }
+
+    fn truncate(&mut self, reason: impl Into<String>) -> ControlFlow<()> {
+        let reason = reason.into();
+        self.warn(reason.clone());
+        self.truncation = Some(reason);
+        ControlFlow::Break(())
     }
 
     fn eval_expr(&mut self, expr: &LuaExpr) -> Option<LuaVal> {
@@ -2589,6 +2615,19 @@ impl LuaEval {
         })
     }
 
+    fn stmts_change_state(&self, stmts: &[LuaStmt]) -> bool {
+        stmts.iter().any(|stmt| match stmt {
+            LuaStmt::Call(name, _) => self.funcs.contains_key(name),
+            LuaStmt::ForNum { body, .. } | LuaStmt::Do(body) => self.stmts_change_state(body),
+            LuaStmt::If { branches, else_body } => {
+                branches.iter().any(|(_, body)| self.stmts_change_state(body))
+                    || else_body.as_deref().is_some_and(|body| self.stmts_change_state(body))
+            }
+            LuaStmt::Assign { .. } | LuaStmt::FuncDef { .. } | LuaStmt::Return => true,
+            LuaStmt::While { .. } | LuaStmt::Repeat { .. } | LuaStmt::Other(_) => true,
+        })
+    }
+
     fn is_trigger_dispatch_only(expr: &LuaExpr) -> bool {
         match expr {
             LuaExpr::Var(v) => v == "event" || v == "arg",
@@ -2634,30 +2673,79 @@ impl LuaEval {
         stmts.iter().any(|s| !Self::is_boilerplate_stmt(s))
     }
 
-    fn exec_stmts(&mut self, stmts: &[LuaStmt], rows: &mut Vec<Value>) {
-        if self.depth > 32 {
-            self.warn("罗技 Lua 函数/循环嵌套过深，已截断");
-            return;
+    fn set_var(&mut self, name: String, value: Option<LuaVal>) {
+        if let Some(value) = value {
+            self.vars.insert(name, value);
+        } else {
+            self.vars.remove(&name);
         }
-        self.depth += 1;
+    }
 
+    fn exec_stmts(&mut self, stmts: &[LuaStmt], rows: &mut Vec<Value>) -> ControlFlow<()> {
+        if self.truncation.is_some() {
+            return ControlFlow::Break(());
+        }
+        if self.depth > 32 {
+            return self.truncate("罗技 Lua 函数/循环嵌套过深，已停止展开后续动作");
+        }
+        let restore_locals = self.depth != 0;
+        self.depth += 1;
+        let mut locals = HashMap::new();
+        let result = self.exec_block(stmts, rows, &mut locals);
+        self.depth -= 1;
+        if restore_locals {
+            for (name, previous) in locals {
+                self.set_var(name, previous);
+            }
+        }
+        result
+    }
+
+    fn exec_block(
+        &mut self,
+        stmts: &[LuaStmt],
+        rows: &mut Vec<Value>,
+        locals: &mut HashMap<String, Option<LuaVal>>,
+    ) -> ControlFlow<()> {
         for st in stmts {
+            if self.truncation.is_some() {
+                return ControlFlow::Break(());
+            }
+            if self.remaining_statements == 0 {
+                return self.truncate("罗技 Lua 静态展开超出转换上限，已停止展开后续动作");
+            }
+            self.remaining_statements -= 1;
             match st {
                 LuaStmt::FuncDef { name, params, body } => {
                     self.funcs
                         .insert(name.clone(), (params.clone(), body.clone()));
                 }
-                LuaStmt::Assign { names, values } => {
-                    for (idx, name) in names.iter().enumerate() {
-                        if let Some(expr) = values.get(idx)
-                            && let Some(val) = self.eval_expr(expr)
-                        {
-                            self.vars.insert(name.clone(), val);
+                LuaStmt::Assign { local, names, values } => {
+                    // Lua evaluates the right-hand side before changing any binding.
+                    let values: Vec<_> = values
+                        .iter()
+                        .map(|expr| {
+                            let value = self.eval_expr(expr);
+                            if value.is_none() && !matches!(expr, LuaExpr::Nil) {
+                                self.warn(format!(
+                                    "罗技 Lua 赋值表达式 {} 无法静态求值",
+                                    Self::describe_cond(expr),
+                                ));
+                            }
+                            value
+                        })
+                        .collect();
+                    for (index, name) in names.iter().enumerate() {
+                        if *local {
+                            locals
+                                .entry(name.clone())
+                                .or_insert_with(|| self.vars.get(name).cloned());
                         }
+                        self.set_var(name.clone(), values.get(index).cloned().flatten());
                     }
                 }
-                LuaStmt::Do(body) => self.exec_stmts(body, rows),
-                LuaStmt::Return => break,
+                LuaStmt::Do(body) => self.exec_stmts(body, rows)?,
+                LuaStmt::Return => return ControlFlow::Break(()),
                 LuaStmt::ForNum {
                     var,
                     start,
@@ -2674,45 +2762,41 @@ impl LuaEval {
                         rows.push(json!(["note", "无法静态求值的 for 循环"]));
                         continue;
                     };
-                    if st_v == 0.0 {
-                        self.warn("罗技 Lua 的 for 循环步长为 0");
+                    if !s.is_finite() || !e.is_finite() || !st_v.is_finite() || st_v == 0.0 {
+                        self.warn("罗技 Lua 的 for 循环边界无效或步长为 0");
                         continue;
                     }
-                    let count = if (st_v > 0.0 && e < s) || (st_v < 0.0 && e > s) {
-                        0i64
-                    } else {
-                        ((e - s) / st_v).floor() as i64 + 1
-                    };
-                    if count <= 0 {
+                    let iterations = ((e - s) / st_v).floor() + 1.0;
+                    if iterations <= 0.0 {
                         continue;
                     }
-                    if count > 10_000 {
-                        self.warn(format!("罗技 Lua for 循环次数过大（{count}），已保留为 loop 节点"));
+                    if !iterations.is_finite() || iterations >= i64::MAX as f64 {
+                        self.warn("罗技 Lua 的 for 循环次数超出可转换范围");
+                        continue;
                     }
-                    if !Self::stmts_use_var(body, var) {
+                    let count = iterations as i64;
+                    if !Self::stmts_use_var(body, var) && !self.stmts_change_state(body) {
+                        if count > 10_000 {
+                            self.warn(format!("罗技 Lua for 循环次数过大（{count}），已保留为 loop 节点"));
+                        }
                         let mut body_rows = Vec::new();
-                        self.exec_stmts(body, &mut body_rows);
+                        self.exec_stmts(body, &mut body_rows)?;
                         if !body_rows.is_empty() {
                             rows.push(json!(["loop", count, body_rows]));
                         }
                     } else {
-                        let cap = (count as usize).min(2000);
-                        if count as usize > cap {
-                            self.warn(format!("罗技 Lua 索引循环超过 {cap} 次，已截断"));
-                        }
-                        let prev = self.vars.get(var).cloned();
-                        for iter in 0..cap {
-                            self.vars
-                                .insert(var.clone(), LuaVal::Num(s + (iter as f64) * st_v));
-                            self.exec_stmts(body, rows);
-                        }
-                        match prev {
-                            Some(v) => {
-                                self.vars.insert(var.clone(), v);
-                            }
-                            None => {
-                                self.vars.remove(var);
-                            }
+                        let cap = count.min(2_000);
+                        let previous = self.vars.get(var).cloned();
+                        let result = (0..cap).try_for_each(|iter| {
+                            self.vars.insert(var.clone(), LuaVal::Num(s + (iter as f64) * st_v));
+                            self.exec_stmts(body, rows)
+                        });
+                        self.set_var(var.clone(), previous);
+                        result?;
+                        if count > cap && self.truncation.is_none() {
+                            return self.truncate(format!(
+                                "罗技 Lua 依赖变量的 for 循环超过 {cap} 次，已停止展开后续动作"
+                            ));
                         }
                     }
                 }
@@ -2738,10 +2822,10 @@ impl LuaEval {
                     }
                     if all_static {
                         match static_decided {
-                            Some(Some(idx)) => self.exec_stmts(&branches[idx].1, rows),
+                            Some(Some(idx)) => self.exec_stmts(&branches[idx].1, rows)?,
                             _ => {
                                 if let Some(eb) = else_body {
-                                    self.exec_stmts(eb, rows);
+                                    self.exec_stmts(eb, rows)?;
                                 }
                             }
                         }
@@ -2771,7 +2855,7 @@ impl LuaEval {
                         && else_active.is_none()
                         && Self::is_trigger_dispatch_only(active_branches[0].0)
                     {
-                        self.exec_stmts(active_branches[0].1, rows);
+                        self.exec_stmts(active_branches[0].1, rows)?;
                         continue;
                     }
 
@@ -2785,18 +2869,18 @@ impl LuaEval {
                             "罗技 Lua 条件分支（{cond_desc}）无法在导入期求值，已展开执行"
                         ));
                         rows.push(json!(["note", format!("Lua 条件：{cond_desc}")]));
-                        self.exec_stmts(active_branches[0].1, rows);
+                        let _ = self.exec_stmts(active_branches[0].1, rows);
                         continue;
                     }
 
                     self.warn("罗技 Lua 包含多个条件/按键触发分支，已按顺序合并并标注注释");
                     for (cond, body) in active_branches.drain(..) {
                         rows.push(json!(["note", format!("Lua 分支：{}", Self::describe_cond(cond))]));
-                        self.exec_stmts(body, rows);
+                        let _ = self.exec_stmts(body, rows);
                     }
                     if let Some(eb) = else_active {
                         rows.push(json!(["note", "Lua else 分支"]));
-                        self.exec_stmts(eb, rows);
+                        let _ = self.exec_stmts(eb, rows);
                     }
                 }
                 LuaStmt::While { cond, body } | LuaStmt::Repeat { body, until: cond } => {
@@ -2809,7 +2893,7 @@ impl LuaEval {
                         "罗技 Lua 中的持续循环（{cond_desc}）无法转换为固定次数循环，已保留单次动作序列，请配合绑定触发模式使用"
                     ));
                     rows.push(json!(["note", format!("Lua 循环（{cond_desc}）")]));
-                    self.exec_stmts(body, rows);
+                    let _ = self.exec_stmts(body, rows);
                 }
                 LuaStmt::Call(name, args) => self.exec_call(name, args, rows),
                 LuaStmt::Other(desc) => {
@@ -2819,7 +2903,7 @@ impl LuaEval {
             }
         }
 
-        self.depth -= 1;
+        ControlFlow::Continue(())
     }
 
     fn eval_key_arg(&mut self, expr: &LuaExpr) -> Option<&'static str> {
@@ -2931,23 +3015,15 @@ impl LuaEval {
             }
             _ => {
                 if let Some((params, body)) = self.funcs.get(raw_name).cloned() {
+                    let values: Vec<_> = args.iter().map(|expr| self.eval_expr(expr)).collect();
                     let mut saved = Vec::new();
                     for (idx, p) in params.iter().enumerate() {
                         saved.push((p.clone(), self.vars.get(p).cloned()));
-                        if let Some(v) = args.get(idx).and_then(|e| self.eval_expr(e)) {
-                            self.vars.insert(p.clone(), v);
-                        }
+                        self.set_var(p.clone(), values.get(idx).cloned().flatten());
                     }
-                    self.exec_stmts(&body, rows);
-                    for (p, old) in saved {
-                        match old {
-                            Some(v) => {
-                                self.vars.insert(p, v);
-                            }
-                            None => {
-                                self.vars.remove(&p);
-                            }
-                        }
+                    let _ = self.exec_stmts(&body, rows);
+                    for (name, previous) in saved {
+                        self.set_var(name, previous);
                     }
                 } else {
                     self.warn(format!("罗技 Lua 调用 {raw_name}(...) 不支持，已保留为注释"));
@@ -2971,11 +3047,14 @@ pub fn parse_logitech_lua(text: &str, strict: bool) -> (Vec<Value>, Vec<String>)
     };
 
     let mut eval = LuaEval::new(strict);
-    eval.exec_stmts(&stmts, &mut rows);
+    let _ = eval.exec_stmts(&stmts, &mut rows);
     if let Some((_, body)) = eval.funcs.get("OnEvent").cloned() {
-        eval.exec_stmts(&body, &mut rows);
+        let _ = eval.exec_stmts(&body, &mut rows);
     }
 
+    if let Some(reason) = &eval.truncation {
+        rows.push(json!(["note", reason]));
+    }
     if strict && rows.is_empty() && eval.warnings.is_empty() {
         eval.warn("未从罗技 Lua 脚本中解析出动作");
     }

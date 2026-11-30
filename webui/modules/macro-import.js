@@ -21,11 +21,13 @@ function isGhubJsonObject(val) {
   ].some((k) => Object.prototype.hasOwnProperty.call(val, k));
 }
 
+const NATIVE_JSON_ROWS_PREFIX = /^(?:\s*\/\/[^\n]*\n)*\s*\[\s*(?:\/\/|\]\s*(?:\/\/|$)|\[\s*(?:"|\]|\/\/))/;
+
 export function detectMacroFormat(rawText) {
   const text = String(rawText || '').trim().replace(/^\uFEFF/, '');
   if (!text) return null;
 
-  if (parseJsonRows(text) !== null) {
+  if (parseJsonRows(text) !== null || NATIVE_JSON_ROWS_PREFIX.test(text)) {
     return {
       kind: 'json_rows',
       label: 'JSON 宏行',

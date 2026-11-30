@@ -21,6 +21,7 @@ import {
 } from './modules/recorder.js';
 import { pollConsole, bindConsoleActions } from './modules/console.js';
 import { refreshSnapshot, refreshListenerButtonState } from './modules/dashboard.js';
+import { bindOverlayActions, refreshOverlaySettings } from './modules/overlay-settings.js';
 import { installErrorLogging } from './modules/core/error-log.js';
 
 installErrorLogging('main');
@@ -34,6 +35,7 @@ const TAB_META = {
   macro: { title: '绑定与方案', context: () => state.activeSchemeName ? `当前方案：${state.activeSchemeName}` : '触发键与方案管理' },
   editor: { title: '宏工作台', context: () => state.selectedMacro || '未选择宏文件 · 可直接拖拽积木块编排' },
   automation: { title: '节点自动化', context: () => '可视化流程画布与 AI 搭建' },
+  overlay: { title: '键鼠浮层', context: () => '屏幕上的键鼠状态显示 · 直播 / 录屏用' },
   params: { title: '全局设置', context: () => '界面外观、执行引擎与录制参数' },
   console: { title: '系统控制台', context: () => '实时运行状态与诊断输出' },
 };
@@ -73,6 +75,11 @@ export async function switchTab(tabName) {
 
   if (tabName === 'params') {
     await Promise.all([loadFontSettings(), renderGlobalParams()]);
+  }
+  if (tabName === 'overlay') {
+    await refreshOverlaySettings().catch((err) =>
+      showToast(`加载浮层设置失败：${err.message}`),
+    );
   }
   if (tabName === 'macro') {
     await refreshSchemes().catch((err) => showToast(`加载方案失败：${err.message}`));
@@ -161,6 +168,7 @@ async function bootstrap() {
   bindEditorActions();
   bindRecorderActions();
   bindConsoleActions();
+  bindOverlayActions();
 
   try {
     const { ACTION_FORM_DEFAULTS } = await import('./modules/core/constants.js');

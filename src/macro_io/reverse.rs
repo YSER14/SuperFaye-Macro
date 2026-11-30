@@ -8,6 +8,7 @@ use crate::macro_io::brands::{
     MacroSourceKind, detect_macro_source_kind, parse_logitech_ghub_json, parse_logitech_lua,
     parse_logitech_xml, parse_razer_xml,
 };
+use crate::macro_io::parser::parse_macro_import_text;
 
 pub const VERSION: &str = "1.0";
 const START_POS: (i64, i64) = (60, 40);
@@ -548,16 +549,19 @@ fn is_valid_sec_timing(s: &str) -> bool {
     }
 }
 
-pub fn macro_text_to_rows_with_kind(text: &str, strict: bool) -> (MacroSourceKind, Vec<Value>, Vec<String>) {
+fn macro_text_to_rows_with_kind(
+    text: &str, strict: bool,
+) -> Result<(MacroSourceKind, Vec<Value>, Vec<String>), String> {
     let kind = detect_macro_source_kind(text);
     let (rows, warnings) = match kind {
+        MacroSourceKind::JsonRows => (parse_macro_import_text(text)?, Vec::new()),
         MacroSourceKind::Xmbc => xmbc_text_to_rows(text, strict),
         MacroSourceKind::RazerXml => parse_razer_xml(text, strict),
         MacroSourceKind::LogitechLua => parse_logitech_lua(text, strict),
         MacroSourceKind::LogitechXml => parse_logitech_xml(text, strict),
         MacroSourceKind::LogitechGhubJson => parse_logitech_ghub_json(text, strict),
     };
-    (kind, rows, warnings)
+    Ok((kind, rows, warnings))
 }
 
 fn count_rows_recursive(rows: &[Value]) -> usize {
@@ -608,6 +612,9 @@ fn compact_flat_rows(rows: &[Value]) -> Vec<Value> {
             while cursor + width <= size && &rows[cursor..cursor + width] == block {
                 cursor += width;
                 count += 1;
+            }
+            if count < 2 {
+                continue;
             }
             let reduction = (count - 1) * width - 1;
             if reduction > best_saved {
@@ -1039,11 +1046,11 @@ pub fn rows_to_graph(rows: &[Value], name: &str) -> Value {
     })
 }
 
-pub fn reverse_macro(text: Option<&str>, rows: Option<&[Value]>, name: &str) -> Value {
+pub fn reverse_macro(text: Option<&str>, rows: Option<&[Value]>, name: &str) -> Result<Value, String> {
     let (resolved_rows, warnings) = match rows {
         Some(r) => (r.to_vec(), Vec::new()),
         None => {
-            let (_, r, w) = macro_text_to_rows_with_kind(text.unwrap_or(""), false);
+            let (_, r, w) = macro_text_to_rows_with_kind(text.unwrap_or(""), false)?;
             (r, w)
         }
     };
@@ -1059,7 +1066,7 @@ pub fn reverse_macro(text: Option<&str>, rows: Option<&[Value]>, name: &str) -> 
     if let Some(stats) = graph.get_mut("stats").and_then(|v| v.as_object_mut()) {
         stats.insert("source_rows".to_string(), json!(resolved_rows.len()));
     }
-    graph
+    Ok(graph)
 }
 
 fn downgrade_non_native_rows(rows: Vec<Value>) -> (Vec<Value>, Vec<String>) {
@@ -1118,23 +1125,13 @@ pub fn import_macro_rows_payload(
     native_only: bool,
     simplify_macro: bool,
 ) -> Result<Value, String> {
-    let simplify = simplify_macro && rows.is_none();
-    let (format_code, format_label, error_subject, mut out_rows, mut warnings) =
-        if let Some(r) = rows {
-            ("json_rows", "JSON 宏行", "JSON 宏行", r.to_vec(), Vec::new())
-        } else {
-            let (kind, parsed_rows, parsed_warns) =
-                macro_text_to_rows_with_kind(text.unwrap_or(""), simplify);
-            (
-                kind.code(),
-                kind.label(),
-                kind.error_subject(),
-                parsed_rows,
-                parsed_warns,
-            )
-        };
+    let (kind, mut out_rows, mut warnings) = match rows {
+        Some(rows) => (MacroSourceKind::JsonRows, rows.to_vec(), Vec::new()),
+        None => macro_text_to_rows_with_kind(text.unwrap_or(""), simplify_macro)?,
+    };
+    let simplify = simplify_macro && kind != MacroSourceKind::JsonRows;
 
-    if native_only {
+    if native_only && kind != MacroSourceKind::JsonRows {
         let (downgraded_rows, dw_warns) = downgrade_non_native_rows(out_rows);
         out_rows = downgraded_rows;
         for w in dw_warns {
@@ -1145,8 +1142,8 @@ pub fn import_macro_rows_payload(
     }
 
     let mut stats = HashMap::<String, Value>::new();
-    stats.insert("format".to_string(), json!(format_code));
-    stats.insert("format_label".to_string(), json!(format_label));
+    stats.insert("format".to_string(), json!(kind.code()));
+    stats.insert("format_label".to_string(), json!(kind.label()));
     if simplify {
         if let Some(first_warn) = warnings.first() {
             let extra = if warnings.len() > 1 {
@@ -1155,7 +1152,7 @@ pub fn import_macro_rows_payload(
                 String::new()
             };
             let reason = first_warn.split("，已").next().unwrap_or(first_warn);
-            return Err(format!("无法等价导入这段 {error_subject}。{reason}{extra}"));
+            return Err(format!("无法等价导入这段 {}。{reason}{extra}", kind.error_subject()));
         }
         let before = count_rows_recursive(&out_rows);
         let (compacted, saved) = compact_xmbc_rows(&out_rows);
@@ -1297,6 +1294,111 @@ mod tests {
     }
 
     #[test]
+    fn imports_native_json_comments_and_preserves_actions() {
+        let raw = concat!("\u{feff}", r#"
+            // exported macro
+            [
+                // demo
+                ["kd", "w", 0] // release next
+                , ["ku", "w", 0],
+                ["scroll", 120, 0],
+                ["move_to", 100, 200, 0],
+            ]
+        "#);
+        let result = import_macro_rows_payload(Some(raw), None, true, true).unwrap();
+        assert_eq!(result["stats"]["format"], "json_rows");
+        assert!(result["stats"].get("simplification").is_none());
+        assert_eq!(
+            result["rows"],
+            json!([
+                ["note", "demo"],
+                ["kd", "w", 0],
+                ["note", "release next"],
+                ["ku", "w", 0],
+                ["scroll", 120, 0],
+                ["move_to", 100, 200, 0]
+            ])
+        );
+        let typed = import_macro_rows_payload(None, result["rows"].as_array().map(Vec::as_slice), true, false).unwrap();
+        assert_eq!(typed, result);
+        let graph = reverse_macro(Some(raw), None, "demo").unwrap();
+        assert_eq!(graph["stats"]["source_rows"], 6);
+        assert_eq!(graph["stats"]["annotations"], 2);
+        assert_eq!(
+            graph["graph"]["nodes"].as_array().unwrap().iter().filter(|node| node["type"] == "action/key_action").count(),
+            2
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_native_json_in_both_import_paths() {
+        for raw in [r#"[["kd","w",0]"#, r#"[["kd","w",0],12]"#] {
+            let error = import_macro_rows_payload(Some(raw), None, true, false).unwrap_err();
+            assert!(error.contains("宏 JSON"));
+            assert_eq!(reverse_macro(Some(raw), None, "broken").unwrap_err(), error);
+        }
+    }
+
+    #[test]
+    fn simplifier_ignores_partial_repetitions() {
+        let result = import_macro_rows_payload(
+            Some("{WAITMS:10}{WAITMS:20}{WAITMS:10}{WAITMS:30}"),
+            None,
+            true,
+            true,
+        )
+        .unwrap();
+        assert_eq!(result["rows"], json!([["wait", 10], ["wait", 20], ["wait", 10], ["wait", 30]]));
+        assert_eq!(result["stats"]["simplification"], json!({"before": 4, "after": 4}));
+        assert_eq!(result["stats"]["loops"], 0);
+    }
+
+    #[test]
+    fn lua_numeric_loops_preserve_mutations_and_local_scope() {
+        let cases = [
+            (
+                "local delay = 20; for i = 1, 2 do Sleep(delay); delay = delay + 10 end; Sleep(delay)",
+                json!([["wait", 20], ["wait", 30], ["wait", 40]]),
+            ),
+            (
+                r#"
+                    local delay = 20
+                    local function step()
+                        Sleep(delay)
+                        delay = delay + 10
+                    end
+                    for i = 1, 2 do step() end
+                    Sleep(delay)
+                "#,
+                json!([["wait", 20], ["wait", 30], ["wait", 40]]),
+            ),
+            (
+                "local delay = 20; for i = 1, 2 do local delay = delay + 10; Sleep(delay) end; Sleep(delay)",
+                json!([["wait", 30], ["wait", 30], ["wait", 20]]),
+            ),
+            (
+                "for i = 1, 3 do if i == 2 then return end; Sleep(i * 10) end; Sleep(100)",
+                json!([["wait", 10]]),
+            ),
+        ];
+        for (src, expected) in cases {
+            let result = import_macro_rows_payload(Some(src), None, true, true).unwrap();
+            assert_eq!(result["rows"], expected, "{src}");
+        }
+    }
+
+    #[test]
+    fn lua_truncated_loop_does_not_emit_actions_using_incomplete_state() {
+        let src = "local d = 0; for i = 1, 2001 do d = d + 1 end; Sleep(d)";
+        let result = import_macro_rows_payload(Some(src), None, true, false).unwrap();
+        assert_eq!(result["stats"]["rows"], 1);
+        assert_eq!(result["rows"][0][0], "note");
+        assert!(result["rows"][0][1].as_str().unwrap().contains("2000"));
+        assert_eq!(result["rows"][0][1], result["warnings"][0]);
+        assert!(import_macro_rows_payload(Some(src), None, true, true).is_err());
+    }
+
+    #[test]
     fn razer_and_logitech_import_and_simplification_work_end_to_end() {
         // Razer Synapse XML repeated burst -> compacted into loop on simplify=true
         let razer_unit = r#"
@@ -1319,7 +1421,7 @@ mod tests {
         assert!(import_macro_rows_payload(Some(razer_abs), None, true, true).is_err());
         let razer_abs_ok = import_macro_rows_payload(Some(razer_abs), None, true, false).unwrap();
         assert_eq!(razer_abs_ok["rows"][0][0], "note");
-        let razer_graph = reverse_macro(Some(razer_abs), None, "razer_abs");
+        let razer_graph = reverse_macro(Some(razer_abs), None, "razer_abs").unwrap();
         assert!(razer_graph["graph"]["nodes"].as_array().unwrap().iter().any(|n| n["type"] == "action/mouse_move"));
 
         // Logitech Lua: OnEvent single trigger + repeated statements + adjacent for-loops merge

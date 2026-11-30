@@ -1,0 +1,96 @@
+name: CI and Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 UCRT64 (gcc & windres)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-binutils
+
+      - name: Install Rust GNU toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --no-self-update
+          rustup default stable-x86_64-pc-windows-gnu
+
+      - name: Cache Cargo registry & build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-gnu-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-gnu-
+
+      - name: Run unit and release-safety tests
+        shell: cmd
+        run: cargo test
+
+      - name: Build release binary via build.bat
+        shell: cmd
+        run: call build.bat
+
+      - name: Smoke check via start.bat --check
+        shell: cmd
+        run: call start.bat --check
+
+      - name: Package portable Windows x64 archive
+        shell: pwsh
+        run: |
+          $stage = Join-Path $PWD "dist\SuperFaye-Macro"
+          if (Test-Path dist) { Remove-Item dist -Recurse -Force }
+          New-Item -ItemType Directory -Force $stage | Out-Null
+
+          Copy-Item "superfaye-macro.exe", "WebView2Loader.dll", "start.bat", "create-shortcut.bat", "setup-env.bat", "README.md", "LICENSE" $stage -Force
+          Copy-Item "webui", "assets" $stage -Recurse -Force
+
+          Compress-Archive -Path "$stage\*" -DestinationPath "dist\SuperFaye-Macro-win64.zip" -Force
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $tag = $env:GITHUB_REF_NAME
+            Copy-Item "dist\SuperFaye-Macro-win64.zip" "dist\SuperFaye-Macro-$tag-win64.zip" -Force
+          }
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SuperFaye-Macro-win64
+          path: dist/SuperFaye-Macro-win64.zip
+
+      - name: Publish GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $files = @("dist\SuperFaye-Macro-win64.zip", "dist\SuperFaye-Macro-$tag-win64.zip")
+          $exists = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files --title "SuperFaye-Macro $tag" --generate-notes
+          }

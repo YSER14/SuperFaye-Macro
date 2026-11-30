@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>SuperFaye Overlay</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --scale: 1;
+    --opacity: 1;
+    --active: #f3dc72;
+    --injected: #68ddf0;
+    --ink: #151922;
+    --stroke: #f3f1e9;
+    --surface: rgba(20, 25, 35, .68);
+    --outline: 0 0 0 1px rgba(0, 0, 0, .58), 0 2px 4px rgba(0, 0, 0, .35);
+    --unit: 42px;
+    --modifier: 51px;
+    --gap: 5px;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    background: transparent;
+    overflow: hidden;
+    user-select: none;
+  }
+  #root {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: max-content;
+    transform: scale(var(--scale));
+    transform-origin: left top;
+    opacity: var(--opacity);
+  }
+  #pad {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: 10px 12px;
+    border-radius: 12px;
+  }
+  body.bg #pad {
+    background: rgba(14, 18, 26, .82);
+    box-shadow: inset 0 0 0 1px rgba(223, 231, 244, .2);
+  }
+  body.dragging #pad { cursor: grab; }
+  body.dragging #pad::after {
+    content: "";
+    position: absolute;
+    inset: 2px;
+    border: 1px dashed var(--stroke);
+    border-radius: 10px;
+    pointer-events: none;
+  }
+
+  .keys { display: grid; gap: var(--gap); }
+  .row { display: flex; gap: var(--gap); }
+  .row.indent { padding-left: calc(var(--modifier) + var(--gap)); }
+  .keys[data-layout="wasd"] .row.indent { padding-left: calc(var(--unit) + var(--gap)); }
+  .cap {
+    display: grid;
+    place-items: center;
+    flex: 0 0 var(--unit);
+    height: 36px;
+    transform: skewX(-11deg);
+    border: 1.5px solid var(--stroke);
+    border-radius: 5px;
+    color: var(--stroke);
+    font: italic 700 19px/1 "Bahnschrift", "Segoe UI", sans-serif;
+    letter-spacing: .02em;
+    text-transform: uppercase;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, .65);
+  }
+  .cap.modifier {
+    flex-basis: var(--modifier);
+    font-size: 11px;
+    letter-spacing: .08em;
+  }
+  .cap.space { flex: 1 0 var(--unit); }
+  .keys[data-layout="custom"] .cap > span { white-space: nowrap; }
+  .keys[data-layout="custom"] .cap.modifier {
+    flex: 0 0 auto;
+    min-width: var(--modifier);
+    padding: 0 7px;
+    letter-spacing: 0;
+  }
+  .keys[data-layout="extended"] .row:first-child .cap:first-child { flex-basis: var(--modifier); }
+
+  .control {
+    --pressed: var(--active);
+    --pressed-ink: var(--active-ink, var(--ink));
+    background: var(--surface);
+    box-shadow: var(--outline);
+    transition: background-color 55ms ease-out, color 55ms ease-out;
+  }
+  .control.on {
+    background-color: var(--pressed);
+    color: var(--pressed-ink);
+    text-shadow: none;
+    transition: none;
+  }
+  .control.inj {
+    --pressed: var(--injected);
+    --pressed-ink: var(--injected-ink, var(--ink));
+  }
+  body.no-labels .cap > span { visibility: hidden; }
+
+  .mouse {
+    position: relative;
+    isolation: isolate;
+    flex: 0 0 82px;
+    height: 116px;
+    border: 1.5px solid var(--stroke);
+    border-radius: 35px 35px 32px 32px / 29px 29px 47px 47px;
+    background: var(--surface);
+    box-shadow: var(--outline);
+    overflow: hidden;
+  }
+  .keys[data-layout="extended"] + .mouse,
+  .keys[data-layout="wide"] + .mouse {
+    flex-basis: 94px;
+    height: 146px;
+    border-radius: 39px 39px 38px 38px / 32px 32px 55px 55px;
+  }
+  .clicks {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    height: 47%;
+    background: var(--stroke);
+    gap: 1.5px;
+    border-bottom: 1.5px solid var(--stroke);
+  }
+  .clicks .control { box-shadow: none; background: #242c3a; }
+  .clicks .control.on { background: var(--pressed); }
+  .clicks:has(.absent) {
+    background: transparent;
+    border-bottom-color: transparent;
+  }
+  .clicks:has(.absent) .control[data-key="mouse_left"]:not(.absent) {
+    box-shadow: inset -1.5px 0 0 var(--stroke), inset 0 -1.5px 0 var(--stroke);
+  }
+  .clicks:has(.absent) .control[data-key="mouse_right"]:not(.absent) {
+    box-shadow: inset 1.5px 0 0 var(--stroke), inset 0 -1.5px 0 var(--stroke);
+  }
+  .clicks:not(:has(.control:not(.absent))) { visibility: hidden; }
+  .wheel {
+    position: absolute;
+    top: 12%;
+    left: 50%;
+    width: 17px;
+    height: 29%;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1.5px solid var(--stroke);
+    border-radius: 8px;
+    background: #171d28;
+  }
+  .wheel::after {
+    content: "";
+    position: absolute;
+    inset: 6px 4px;
+    background: repeating-linear-gradient(to bottom, currentColor 0 1px, transparent 1px 4px);
+    color: #7f8a9a;
+  }
+  .wheel.on::after { color: var(--pressed-ink); }
+  .wheel-half { flex: 1; }
+  .wheel { --scroll-color: var(--active); --scroll-ink: var(--active-ink, var(--ink)); }
+  .wheel.scroll-inj { --scroll-color: var(--injected); --scroll-ink: var(--injected-ink, var(--ink)); }
+  .wheel.up .wheel-half.up, .wheel.down .wheel-half.down { background: var(--scroll-color); }
+  .wheel.up:not(.on)::after, .wheel.down:not(.on)::after { color: var(--scroll-ink); }
+  .side {
+    position: absolute;
+    top: 54%;
+    left: 5px;
+    display: grid;
+    gap: 3px;
+  }
+  .side .control {
+    width: 8px;
+    height: 15px;
+    transform: rotate(-9deg);
+    border: 1px solid var(--stroke);
+    border-radius: 4px;
+  }
+  .mouse[hidden], .keys[hidden] { display: none; }
+  .mouse .absent { visibility: hidden; }
+  body.empty:not(.dragging) #pad { visibility: hidden; }
+</style>
+</head>
+<body>
+  <div id="root">
+    <div id="pad">
+      <div class="keys" id="keys"></div>
+      <div class="mouse" id="mouse" aria-label="鼠标">
+        <div class="clicks">
+          <div class="control" data-key="mouse_left" aria-label="鼠标左键"></div>
+          <div class="control" data-key="mouse_right" aria-label="鼠标右键"></div>
+        </div>
+        <div class="wheel control" data-key="mouse_middle" id="wheel" aria-label="鼠标中键与滚轮">
+          <div class="wheel-half up"></div>
+          <div class="wheel-half down"></div>
+        </div>
+        <div class="side">
+          <div class="control" data-key="mouse_x1" aria-label="鼠标侧键 X1"></div>
+          <div class="control" data-key="mouse_x2" aria-label="鼠标侧键 X2"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  'use strict';
+
+  const DEFAULT_CONFIG = {
+    layout: 'extended', scale: 1, opacity: 1, bg: true, labels: true,
+    activeColor: '#f3dc72', injectedColor: '#68ddf0',
+    rows: [
+      ['1', '2', '3', '4', '5'], ['tab', 'q', 'w', 'e', 'r'],
+      ['shift', 'a', 's', 'd', 'f'], ['ctrl', 'z', 'x', 'c', 'v'], ['space']
+    ],
+    mouseKeys: ['mouse_left', 'mouse_right', 'mouse_middle', 'mouse_x1', 'mouse_x2', 'wheel_up', 'wheel_down']
+  };
+
+  const root = document.getElementById('root');
+  const pad = document.getElementById('pad');
+  const keysBox = document.getElementById('keys');
+  const wheel = document.getElementById('wheel');
+  const mouse = document.getElementById('mouse');
+  const mouseNodes = [...document.querySelectorAll('#mouse [data-key]')];
+  let nodes = mouseNodes;
+  let lastFrame = {};
+  let lastSize = '';
+  let keyboardLayout = '';
+  let mouseKeys = new Set();
+  let whitelist = null;
+
+  function build(cfg) {
+    const { layout, rows, keyLabels = {} } = cfg;
+    const signature = JSON.stringify([layout, rows, keyLabels]);
+    if (signature === keyboardLayout) return;
+    keyboardLayout = signature;
+    keysBox.dataset.layout = layout;
+    keysBox.hidden = rows.length === 0;
+    keysBox.replaceChildren();
+    for (const row of rows) {
+      const rowEl = document.createElement('div');
+      rowEl.className = row[0] === '' ? 'row indent' : 'row';
+      for (const key of row.filter(Boolean)) {
+        const cap = document.createElement('div');
+        cap.className = 'cap control';
+        cap.dataset.key = key;
+        if (key === 'space' && layout !== 'custom') {
+          cap.classList.add('space');
+        } else {
+          const text = keyLabels[key] || key;
+          if (text.length > 1 || (layout !== 'custom' && key.length > 1)) cap.classList.add('modifier');
+          const label = document.createElement('span');
+          label.textContent = text;
+          cap.append(label);
+        }
+        rowEl.append(cap);
+      }
+      keysBox.append(rowEl);
+    }
+    nodes = [...keysBox.querySelectorAll('.cap'), ...mouseNodes];
+  }
+
+  function paint(frame) {
+    const active = new Set(frame.keys);
+    const injected = new Set(frame.inj);
+    const allowed = (key) => !whitelist || whitelist.has(key);
+    for (const node of nodes) {
+      const key = node.dataset.key;
+      const on = active.has(key) && allowed(key) && (!mouse.contains(node) || mouseKeys.has(key));
+      node.classList.toggle('on', on);
+      node.classList.toggle('inj', on && injected.has(key));
+    }
+    wheel.classList.toggle('up', frame.wheelDir > 0 && mouseKeys.has('wheel_up') && allowed('wheel_up'));
+    wheel.classList.toggle('down', frame.wheelDir < 0 && mouseKeys.has('wheel_down') && allowed('wheel_down'));
+    wheel.classList.toggle('scroll-inj', !!frame.wheelInj);
+  }
+
+  function labelColor(hex) {
+    const rgb = [1, 3, 5].map((offset) => parseInt(hex.slice(offset, offset + 2), 16) / 255);
+    const [r, g, b] = rgb.map((v) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000000' : '#ffffff';
+  }
+
+  function reportSize() {
+    const width = pad.offsetWidth;
+    const height = pad.offsetHeight;
+    const size = width + 'x' + height;
+    if (size === lastSize || !window.ipc) return;
+    lastSize = size;
+    window.ipc.postMessage(JSON.stringify({
+      id: 1, method: 'overlay_page_size', args: [width, height]
+    }));
+  }
+
+  window.__overlayBootstrap = (cfg) => {
+    build(cfg);
+    mouseKeys = new Set(cfg.mouseKeys);
+    whitelist = cfg.highlightKeys == null ? null : new Set(cfg.highlightKeys);
+    mouse.hidden = mouseKeys.size === 0;
+    for (const node of mouseNodes) {
+      const hasScroll = node === wheel && (mouseKeys.has('wheel_up') || mouseKeys.has('wheel_down'));
+      node.classList.toggle('absent', !mouseKeys.has(node.dataset.key) && !hasScroll);
+    }
+    root.style.setProperty('--active', cfg.activeColor);
+    root.style.setProperty('--injected', cfg.injectedColor);
+    root.style.setProperty('--stroke', cfg.strokeColor || '#f3f1e9');
+    root.style.setProperty('--active-ink', labelColor(cfg.activeColor));
+    root.style.setProperty('--injected-ink', labelColor(cfg.injectedColor));
+    root.style.setProperty('--scale', cfg.scale);
+    root.style.setProperty('--opacity', cfg.opacity);
+    document.body.classList.toggle('bg', cfg.bg);
+    document.body.classList.toggle('no-labels', !cfg.labels);
+    document.body.classList.toggle('empty', mouse.hidden && keysBox.hidden);
+    document.body.classList.toggle('dragging', !!cfg.dragging);
+    paint(lastFrame);
+    reportSize();
+  };
+
+  window.__overlayFrame = (frame) => {
+    lastFrame = frame;
+    paint(frame);
+  };
+
+  window.__overlayBootstrap(window.__overlayInitialConfig || DEFAULT_CONFIG);
+  new ResizeObserver(reportSize).observe(pad);
+})();
+</script>
+</body>
+</html>

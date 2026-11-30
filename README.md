@@ -2,7 +2,7 @@
 
 **Windows 键鼠宏编辑器 & 自动化工作台** —— 把「一行宏」变成看得见、改得动的动作序列与节点流程图。
 
-`Rust + WebView2` · `MIT 许可` · `Windows 10 / 11 x64` · `186 项单元测试` · `全离线前端` · [快速开始](#快速开始) · [宏语法](#宏格式参考) · [节点清单](#自动化节点清单)
+`Rust + WebView2` · `MIT 许可` · `Windows 10 / 11 x64` · `247 项单元测试` · `全离线前端` · [快速开始](#快速开始) · [宏语法](#宏格式参考) · [节点清单](#自动化节点清单)
 
 ---
 
@@ -78,31 +78,75 @@ flowchart LR
 | **绑定与方案** | 管理宏文件树、切换/复制触发方案、设置按键触发模式与试跑测试 |
 | **宏工作台** | 动作列表编辑、3D/2D 录制与轨迹化简、组合块库、导入 XMBC/JSON 文本 |
 | **节点自动化** | 内嵌可视化节点画布编辑器（`automation_editor.html`），支持流程连线、取色找图 OCR 与变量引用 |
+| **键鼠浮层** | 屏幕上的键鼠状态显示：透明置顶、点击穿透、宏注入按键异色，四套布局可切（直播 / 录屏 / 复盘用） |
 | **全局设置** | 调优执行精度、时间轴模式、录制化简管线、快捷键及输入后端，支持配置导入/导出 |
 | **系统控制台** | 实时查看执行日志、编译校验提示与异常诊断信息 |
 
 ---
 
+## 键鼠浮层（直播 / 录屏）
+
+把当前按下的键和鼠标按键实时亮在屏幕上。**不依赖 OBS 插件，也不用 NohBoard**：浮层是一个独立透明窗口，按 HTML/CSS 绘制，位置、布局、配色都在「键鼠浮层」页里调。
+
+- **复用现有输入钩子**：和宏监听、录制走同一个 `GlobalHookHub`，不额外多装一层键盘钩子；关掉浮层就退订，不会残留后台监听。
+- **点击穿透**：平时鼠标直接穿过浮层，不挡游戏；要挪位置点「拖动位置」，此时临时取消穿透，按住浮层拖到想要的地方再松手，位置存进 `webui_overlay.json`，下次启动自动回到这里。
+- **宏注入异色**：人手按的键是主色，`SendInput` / `Interception` 打出来的键是另一套颜色——录完回放时一眼能分清"我按的"和"宏按的"。
+- **布局和显示按键**：可选经典、扩展、五列、WASD，也可在自定义布局里选择键盘和鼠标按键。键帽按添加顺序排列，每行最多 8 个。
+- **按下高亮白名单**：适用于所有布局。启用后只点亮名单里的按键和滚轮方向。可以先选中当前布局，再去掉不想点亮的按键。
+- **高亮颜色**：可选预设，也可用取色器或十六进制颜色分别设置实体和宏注入按键。
+- **松手保留**：`hold_ms` 控制松手后还亮多久（0–400ms）。连点看不清就调大，想让连击分得更开就调小。
+
+| 设置 | 说明 |
+| --- | --- |
+| 启用浮层 | 总开关。关闭时释放浮层窗口并停止订阅输入事件 |
+| 显示浮层 | 只隐藏画面，保留监听；取消勾选时同时清空按键状态 |
+| 缩放 / 不透明度 / 松手后保留 | 滑块和数字框同步，可直接输入百分比或毫秒数 |
+| 底板 / 字母标签 / 鼠标区 / 滚轮方向 | 独立控制背景、键帽文字、鼠标轮廓和滚动方向提示。关闭滚轮方向后仍显示中键按下 |
+| 位置锚点 + 边距 | 四角锚定；也可「定位到鼠标」或直接拖动 |
+| 恢复默认 | 只重置外观与位置，保留总开关状态 |
+
+> **看不到浮层？** ① 先确认「启用浮层」和「显示浮层」都开着，状态条里「监听」显示运行中；② 如果游戏是**以管理员身份运行**的，本程序也必须用管理员身份启动（Windows UIPI 限制，否则浮层被盖住、按键也不亮）；③ **独占全屏**下任何浮层都盖不上去，把游戏改成无边框窗口。
+
 ## 快速开始
 
-### 运行与构建环境
+### 方式一：直接下载开箱即用版（免配置环境，推荐）
+
+1. 前往仓库的 [Releases 页面](https://github.com/YSER14/SuperFaye-Macro/releases/latest) 下载 `SuperFaye-Macro-win64.zip`。
+2. 解压到任意文件夹后，直接双击 `superfaye-macro.exe` 或 `start.bat` 即可运行（Windows 11 开箱即用；Windows 10 若缺少 WebView2 Runtime，`start.bat` 会自动引导安装）。
+3. 如需桌面图标快捷方式，双击运行 `create-shortcut.bat`，即可在桌面生成带程序图标的 `SuperFaye Macro.lnk`。
+
+### 方式二：下载源码 ZIP 或克隆仓库
+
+普通用户通过 GitHub 页面点击 **Code → Download ZIP** 下载源码后，**无需提前安装 Rust 或 MinGW**：
+
+- 直接双击 **`start.bat`**：
+  - 若当前目录缺少 `superfaye-macro.exe` 且本机未安装编译环境，脚本会引导从 **GitHub Releases 自动下载预编译程序**（几秒完成、免配置环境直接启动），或选择自动安装编译环境；
+  - 若本机已安装 Rust / MinGW 编译环境，则自动编译并启动。
+- 若希望自行配置环境或从源码编译，可先运行 **`setup-env.bat`**（支持 `--check` 仅检查环境状态），它会自动检查并安装 WebView2 Runtime、Rust（`stable-x86_64-pc-windows-gnu`）与 WinLibs MinGW-w64 UCRT64。
+
+### 运行与构建环境说明
 
 | 项目 | 要求 |
 | --- | --- |
 | **操作系统** | Windows 10 / Windows 11（64 位） |
-| **桌面运行时** | Microsoft Edge WebView2 Runtime（Windows 11 默认自带；Win10 若缺失可[前往微软官网安装](https://developer.microsoft.com/microsoft-edge/webview2/)） |
-| **源码编译工具链** | Rust（`stable-x86_64-pc-windows-gnu`，见 [rust-toolchain.toml](rust-toolchain.toml)）+ WinLibs / MinGW-w64 UCRT64 工具链 |
+| **桌面运行时** | Microsoft Edge WebView2 Runtime（Windows 11 默认自带；Win10 若缺失可由 `start.bat` / `setup-env.bat` 自动安装，或[前往微软官网安装](https://developer.microsoft.com/microsoft-edge/webview2/)） |
+| **源码编译工具链** | 仅源码编译需要：Rust（`stable-x86_64-pc-windows-gnu`，见 [rust-toolchain.toml](rust-toolchain.toml)）+ WinLibs / MinGW-w64 UCRT64 工具链（可运行 `setup-env.bat` 一键配置） |
 
-### 编译与启动
-
-在项目根目录打开终端或直接运行脚本：
+### 手动编译与命令行工具
 
 ```bat
-:: 1. 编译 Release 版本，并同步复制 superfaye-macro.exe 与 WebView2Loader.dll 到当前目录
+:: 1. 检查或一键安装运行/编译环境
+setup-env.bat --check
+setup-env.bat
+
+:: 2. 编译 Release 版本，并同步复制 superfaye-macro.exe 与 WebView2Loader.dll 到当前目录
 build.bat
 
-:: 2. 启动桌面控制台（若根目录尚无 exe 会先自动触发一次构建）
+:: 3. 启动桌面控制台（自动识别是否已编译）
 start.bat
+
+:: 4. 在桌面创建带程序图标的快捷方式 SuperFaye Macro.lnk
+create-shortcut.bat
 ```
 
 只做环境自检（打印后端健康状态 JSON，不弹出桌面窗口）：
@@ -213,7 +257,10 @@ cargo build --release
 ├── Cargo.toml / Cargo.lock      Rust 工程依赖清单与锁定版本（edition 2024）
 ├── rust-toolchain.toml          固定目标工具链（stable-x86_64-pc-windows-gnu）
 ├── build.rs / build.bat         Windows 图标资源嵌入与 Release 构建脚本
-├── start.bat                    桌面端启动器（支持 --check 健康自检）
+├── start.bat                    智能启动器（支持免环境自动获取预编译版与 --check 自检）
+├── setup-env.bat                一键环境检查与自动安装脚本（WebView2 / Rust / WinLibs）
+├── create-shortcut.bat          一键创建桌面快捷方式（自动同步快捷方式图标）
+├── .github/workflows/           GitHub Actions 自动测试与 Release 打包工作流
 ├── assets/
 │   ├── param_defaults.json      全局参数 Schema、字段文档与空白安全默认值
 │   ├── key_catalog.json         键位与扫描码目录
@@ -231,7 +278,7 @@ cargo build --release
 │   ├── automation/              节点图编译校验、执行引擎、取色/模板匹配/WinRT OCR
 │   ├── assistant/               AI 接口管理（SSRF/TLS 校验）、沙箱工具、草稿与 SQLite 历史
 │   └── release_safety_tests.rs  发布安全回归测试集
-└── webui/                       全离线控制台与节点图编辑器前端资源（含本地 Font Awesome 6.5.0）
+└── webui/                       全离线控制台与节点图编辑器前端资源（含本地 Font Awesome 6.5.0 及程序/快捷方式图标 `assets/`）
 ```
 
 </details>
@@ -249,7 +296,7 @@ cargo build --release
 
 ## 测试
 
-项目共内置 **186 项单元测试**（基于合成数据与临时隔离目录运行，不依赖真实宏文件或外部网络）：
+项目共内置 **247 项单元测试**（基于合成数据与临时隔离目录运行，不依赖真实宏文件或外部网络）：
 
 ```powershell
 cargo test
@@ -278,7 +325,7 @@ cargo test
 | 宏文件与录制输出 | `宏/` |
 | 自动化节点图脚本 | `自动化脚本/` |
 | 图像识别模板 | `图片模板/` |
-| 全局参数 / 方案 / 分组库 / AI 配置 | 根目录 `webui_param_config.json`、`webui_schemes.json`、`webui_group_lib.json`、`webui_ai_config.json` |
+| 全局参数 / 方案 / 分组库 / 浮层 / AI 配置 | 根目录 `webui_param_config.json`、`webui_schemes.json`、`webui_group_lib.json`、`webui_overlay.json`、`webui_ai_config.json` |
 | WebView2 缓存与助手对话库 | `appdata/webview/`、`appdata/assistant-history.sqlite3` |
 | 运行日志 | `logs/` |
 

@@ -601,6 +601,7 @@ impl HardwareInputSender {
                 let pkt = build_mouse_scroll_input(*delta);
                 send_inputs(&[pkt])
             }
+            ActionOp::MouseMoveFractional { .. } => Err("相对位移尚未取整".into()),
             ActionOp::Batch(_) => Err("批次必须通过 send_batch 发送".into()),
             ActionOp::Loop { .. } | ActionOp::TapScope { .. } | ActionOp::PendingBatch { .. } => {
                 Err("循环必须在执行前展开".into())
@@ -890,9 +891,12 @@ fn execute_smooth_move_from(
     sender: &dyn InputSender,
     clock: &mut RunnerClock<'_>,
 ) -> Result<(), ExecutionError> {
-    let steps = ((dur_ms / 10.0) as usize).clamp(1, 100);
+    let steps = ((dur_ms / 10.0).ceil() as usize).clamp(1, 100);
     let delays = split_float_duration_preserve_sum(dur_ms / 1000.0, steps);
     for (i, raw_delay_s) in delays.into_iter().enumerate() {
+        clock.checkpoint(stop, pause)?;
+        let delay_s = (raw_delay_s / clock.opts.speed_factor.max(0.05)).max(0.0);
+        clock.wait_delay(delay_s, stop, pause);
         clock.checkpoint(stop, pause)?;
         let t = ((i + 1) as f64) / (steps as f64);
         let cx = (f64::from(start_x) + ((f64::from(tx) - f64::from(start_x)) * t).round()) as i32;
@@ -909,10 +913,42 @@ fn execute_smooth_move_from(
                 return Err(ExecutionError::Failed(err));
             }
         }
-        let delay_s = (raw_delay_s / clock.opts.speed_factor.max(0.05)).max(0.0);
-        clock.wait_delay(delay_s, stop, pause);
     }
     Ok(())
+}
+
+#[derive(Default)]
+struct RelativeAxis {
+    distance: f64,
+    rounding_error: f64,
+    injected: i64,
+}
+
+impl RelativeAxis {
+    fn add(&mut self, delta: f64) {
+        // Compensated summation keeps common decimal half-steps stable over many samples.
+        let adjusted = delta - self.rounding_error;
+        let updated = self.distance + adjusted;
+        self.rounding_error = (updated - self.distance) - adjusted;
+        self.distance = updated;
+    }
+
+    fn record_integer_step(&mut self, delta: i32) {
+        self.add(f64::from(delta));
+        self.injected += i64::from(delta);
+    }
+
+    fn next_integer_step(&mut self, delta: f64) -> i32 {
+        if delta == 0.0 {
+            return 0;
+        }
+        self.add(delta);
+        let target = self.distance.round() as i64;
+        let step = target.saturating_sub(self.injected)
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        self.injected += i64::from(step);
+        step
+    }
 }
 
 /// Execute a compiled macro `repeat` times continuously, sharing timer resolution and
@@ -959,6 +995,7 @@ pub(crate) fn execute_macro_repeated(
     let _tp_guard = TimerPeriodGuard::acquire(!opts.low_cpu || opts.low_cpu_time_period);
     clock.timeline_target = now_secs();
 
+    let mut axes: [RelativeAxis; 2] = Default::default();
     for _round in 0..repeat {
         let mut held_keys: Vec<(u32, u16)> = Vec::new();
         let mut held_mouse: Vec<MouseBtn> = Vec::new();
@@ -971,6 +1008,7 @@ pub(crate) fn execute_macro_repeated(
             }
 
             if let ActionOp::MouseMoveSmooth { x, y, dur_ms } = &step.op {
+                axes = Default::default();
                 let (sx, sy) = get_cursor_pos();
                 outcome = execute_smooth_move_from(
                     sx, sy, *x, *y, *dur_ms, stop, pause, sender, &mut clock,
@@ -981,7 +1019,24 @@ pub(crate) fn execute_macro_repeated(
                 continue;
             }
 
-            let result = if let ActionOp::Batch(items) = &step.op {
+            if matches!(step.op, ActionOp::MouseMoveTo { .. }) {
+                axes = Default::default();
+            }
+            let result = if let ActionOp::MouseMoveFractional { dx, dy } = step.op {
+                let dx = axes[0].next_integer_step(dx);
+                let dy = axes[1].next_integer_step(dy);
+                if dx == 0 && dy == 0 {
+                    Ok(())
+                } else {
+                    sender.send_step(&CompiledStep {
+                        op: ActionOp::MouseMoveRel { dx, dy },
+                        delay_s: step.delay_s,
+                        kind: String::new(),
+                        desc: String::new(),
+                        individual_delays: Vec::new(),
+                    })
+                }
+            } else if let ActionOp::Batch(items) = &step.op {
                 let result = sender.send_batch(items);
                 let sent = result.as_ref().err().map_or(items.len(), |err| err.sent);
                 for item in items.iter().take(sent) {
@@ -990,6 +1045,13 @@ pub(crate) fn execute_macro_repeated(
                 result.map_err(|err| err.message)
             } else {
                 sender.send_step(step).map(|()| {
+                    match step.op {
+                        ActionOp::MouseMoveRel { dx, dy } => {
+                            axes[0].record_integer_step(dx);
+                            axes[1].record_integer_step(dy);
+                        }
+                        _ => {}
+                    }
                     record_held(&mut held_keys, &mut held_mouse, step);
                 })
             };
@@ -1086,7 +1148,7 @@ mod tests {
                         self.stop_flag.store(true, Ordering::SeqCst);
                     }
                 }
-                ActionOp::MouseMoveTo { x, y } => {
+                ActionOp::MouseMoveTo { x, y } | ActionOp::MouseMoveRel { dx: x, dy: y } => {
                     self.moves.lock().push((*x, *y));
                 }
                 _ => {}
@@ -1366,6 +1428,75 @@ mod tests {
         assert_eq!(pts[0], (1067, 533));
         assert_eq!(pts[1], (1133, 567));
         assert_eq!(pts[2], (1200, 600));
+    }
+
+    #[test]
+    fn fractional_view_motion_accumulates_across_keys_loops_and_repeat_rounds() {
+        use serde_json::json;
+
+        let rows = [
+            json!(["loop", 3, [["view", [0.2, -0.2], 0], ["wait", 0]]]),
+            json!(["kd", "a", 0]),
+            json!(["view", [1, -1], 0]),
+            json!(["ku", "a", 0]),
+        ];
+        let steps = crate::executor::compiler::compile_macro(&rows, 50).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let sender = RecordingSender {
+            events: Mutex::new(Vec::new()),
+            moves: Mutex::new(Vec::new()),
+            mouse_releases: Mutex::new(Vec::new()),
+            stop_after_key: 0,
+            stop_after_mouse: None,
+            stop_flag: Arc::clone(&stop),
+        };
+        execute_macro_repeated(
+            &steps, 3, &stop, &AtomicBool::new(false), &sender, &base_test_opts(),
+        ).unwrap();
+        let sum = sender.moves.lock().iter().fold((0, 0), |(x, y), (dx, dy)| (x + dx, y + dy));
+        assert_eq!(sum, (5, -5));
+    }
+
+    #[test]
+    fn smooth_move_sends_target_at_the_end_of_its_duration_and_respects_deadline() {
+        use serde_json::json;
+
+        #[derive(Default)]
+        struct TimedMoves(Mutex<Vec<(i32, f64)>>);
+
+        impl InputSender for TimedMoves {
+            fn send_step(&self, step: &CompiledStep) -> Result<(), String> {
+                if let ActionOp::MouseMoveTo { x, .. } = step.op {
+                    self.0.lock().push((x, now_secs()));
+                }
+                Ok(())
+            }
+
+            fn release_key(&self, _: u16) -> Result<(), String> { Ok(()) }
+            fn release_mouse(&self, _: MouseBtn) -> Result<(), String> { Ok(()) }
+        }
+
+        let steps = crate::executor::compiler::compile_macro(&[json!(["move_to", 640, 480, 19])], 10).unwrap();
+        let stop = AtomicBool::new(false);
+        let pause = AtomicBool::new(false);
+        let mut opts = base_test_opts();
+        for mode in ["absolute", "relative_compensated"] {
+            opts.timeline_mode = mode.to_string();
+            let sender = TimedMoves::default();
+            let start = now_secs();
+            execute_macro_once(&steps, &stop, &pause, &sender, &opts).unwrap();
+            let movements = sender.0.lock();
+            assert_eq!(movements.len(), 2);
+            assert!(movements[0].1 - start >= 0.008, "{movements:?}");
+            assert_eq!(movements[1].0, 640);
+            assert!(movements[1].1 - start >= 0.018, "{movements:?}");
+        }
+
+        let sender = TimedMoves::default();
+        opts.max_exec_time_s = 0.002;
+        let result = execute_macro_once(&steps, &stop, &pause, &sender, &opts);
+        assert_eq!(result, Err(ExecutionError::TimedOut));
+        assert!(sender.0.lock().is_empty());
     }
 
     #[test]

@@ -13,6 +13,7 @@ pub enum ActionOp {
     Key { vk: u16, up: bool, name: String },
     MouseClick { button: MouseBtn, up: bool },
     MouseMoveRel { dx: i32, dy: i32 },
+    MouseMoveFractional { dx: f64, dy: f64 },
     MouseMoveTo { x: i32, y: i32 },
     MouseMoveSmooth { x: i32, y: i32, dur_ms: f64 },
     MouseScroll { delta: i32 },
@@ -210,29 +211,35 @@ fn compile_list(
                 };
                 let target_steps = (dur_ms / 10.0) as usize;
                 let steps = target_steps.clamp(1, 100);
-                let step_dx = split_int_delta_preserve_sum(dx, steps);
-                let step_dy = split_int_delta_preserve_sum(dy, steps);
+                let n = steps as f64;
+                let min_delta = f64::from(i32::MIN) * n;
+                let max_delta = f64::from(i32::MAX) * n;
+                if !(min_delta..=max_delta).contains(&dx) || !(min_delta..=max_delta).contains(&dy) {
+                    return Err("相对鼠标位移超出范围".into());
+                }
+                let whole_steps = (dx.fract() == 0.0 && dy.fract() == 0.0).then(|| {
+                    (split_int_delta_preserve_sum(dx, steps), split_int_delta_preserve_sum(dy, steps))
+                });
                 let step_delay = split_float_duration_preserve_sum(dur_ms / 1000.0, steps);
                 reserve(count, steps, limit)?;
-                for i in 0..steps {
-                    let sx = step_dx[i];
-                    let sy = step_dy[i];
-                    let s_del = step_delay[i];
-                    let op = if sx != 0 || sy != 0 {
-                        ActionOp::MouseMoveRel { dx: sx, dy: sy }
+                for (i, s_del) in step_delay.into_iter().enumerate() {
+                    let (op, sx, sy) = if let Some((step_x, step_y)) = &whole_steps {
+                        let (sx, sy) = (step_x[i], step_y[i]);
+                        let op = if sx == 0 && sy == 0 {
+                            ActionOp::Wait
+                        } else {
+                            ActionOp::MouseMoveRel { dx: sx, dy: sy }
+                        };
+                        (op, f64::from(sx), f64::from(sy))
                     } else {
-                        ActionOp::Wait
+                        let (sx, sy) = (dx / n, dy / n);
+                        (ActionOp::MouseMoveFractional { dx: sx, dy: sy }, sx, sy)
                     };
                     out.push(CompiledStep {
                         op,
                         delay_s: s_del,
                         kind: "view".to_string(),
-                        desc: format!(
-                            "视角(第{}/{}步,dx={sx},dy={sy},{:.3}ms)",
-                            i + 1,
-                            steps,
-                            s_del * 1000.0
-                        ),
+                        desc: format!("视角(第{}/{}步,dx={sx},dy={sy},{:.3}ms)", i + 1, steps, s_del * 1000.0),
                         individual_delays: Vec::new(),
                     });
                 }
@@ -825,6 +832,7 @@ mod tests {
             ActionOp::Key { name, up, vk } => format!("key:{name}:{up}:{vk}"),
             ActionOp::MouseClick { button, up } => format!("mouse:{button:?}:{up}"),
             ActionOp::MouseMoveRel { dx, dy } => format!("rel:{dx},{dy}"),
+            ActionOp::MouseMoveFractional { dx, dy } => format!("rel-fractional:{dx},{dy}"),
             ActionOp::MouseMoveTo { x, y } => format!("to:{x},{y}"),
             ActionOp::MouseMoveSmooth { x, y, dur_ms } => {
                 format!("smooth:{x},{y},{:.3}", dur_ms)

@@ -36,8 +36,9 @@ webui_*.json
 *.sqlite*
 *.db
 
-# Copyrighted / non-redistributable local source artwork
-webui/assets/icon-source.png
+# Release staging / archives
+dist/
+SuperFaye-Macro*.zip
 
 # Editor / OS temp artifacts
 *.tmp

@@ -43,6 +43,11 @@
           <span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="15" y="3" width="6" height="6" rx="1.5"/><rect x="9" y="15" width="6" height="6" rx="1.5"/><path d="M6 9v3a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9"/><path d="M12 14v1"/></svg></span>
           <span class="nav-label">节点自动化</span>
         </button>
+        <button class="tab-btn" data-tab="overlay" type="button" title="键鼠浮层">
+          <span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="12" rx="2"/><path d="M6 9h.01"/><path d="M10 9h.01"/><path d="M14 9h.01"/><path d="M18 9h.01"/><path d="M8 13h8"/><path d="M8 21h8"/></svg></span>
+          <span class="nav-label">键鼠浮层</span>
+          <span id="navOverlayLiveDot" class="nav-dot" hidden title="浮层正在显示"></span>
+        </button>
 
         <div class="nav-group-label">系统</div>
         <button class="tab-btn" data-tab="params" type="button" title="全局设置">
@@ -542,6 +547,269 @@
             </div>
 
             <div id="paramsContainer" class="params-container"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ══ Tab 5: 键鼠浮层 ════════════════════════════════════════════════ -->
+      <section class="tab-page" data-tab-page="overlay">
+        <div class="overlay-workspace">
+          <div class="card overlay-main-card">
+            <div class="pane-head">
+              <div class="pane-title-group">
+                <h3>键鼠浮层</h3>
+                <p class="field-hint">把当前按下的键和鼠标按键实时亮在屏幕上，直播 / 录屏 / 复盘都能一眼看出操作。</p>
+              </div>
+              <div id="overlayStatusChips" class="overlay-chips"></div>
+            </div>
+
+            <div class="overlay-grid">
+              <div class="overlay-col">
+                <div class="overlay-row">
+                  <div class="overlay-row-text">
+                    <strong>启用浮层</strong>
+                    <p class="field-hint">开启后接管全局键鼠钩子（与宏监听共用同一套，不额外多装一个钩子）。</p>
+                  </div>
+                  <label class="switch">
+                    <input id="overlayEnabledSwitch" type="checkbox" role="switch" aria-label="启用浮层" />
+                    <span class="switch-slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="overlay-row">
+                  <div class="overlay-row-text">
+                    <strong>显示浮层</strong>
+                    <p class="field-hint">只隐藏画面，不断开监听，取消勾选后按键状态不会被记录。</p>
+                  </div>
+                  <label class="switch">
+                    <input id="overlayVisibleSwitch" type="checkbox" role="switch" aria-label="显示浮层" />
+                    <span class="switch-slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="overlay-field">
+                  <label>布局</label>
+                  <div class="seg" id="overlayLayoutSeg" role="group" aria-label="浮层布局">
+                    <button type="button" class="seg-btn" data-overlay-layout="classic">经典</button>
+                    <button type="button" class="seg-btn" data-overlay-layout="extended">扩展</button>
+                    <button type="button" class="seg-btn" data-overlay-layout="wide">五列</button>
+                    <button type="button" class="seg-btn" data-overlay-layout="wasd">WASD</button>
+                    <button type="button" class="seg-btn" data-overlay-layout="custom">自定义</button>
+                  </div>
+                  <div class="overlay-key-panel" data-overlay-key-picker="custom_keys" hidden>
+                    <div class="overlay-key-header">
+                      <strong>显示按键 <span data-key-count class="overlay-key-count"></span></strong>
+                      <div class="overlay-key-actions">
+                        <button type="button" class="mini-btn" data-key-action="preset">填入扩展布局</button>
+                        <button type="button" class="mini-btn" data-key-action="clear">清空</button>
+                      </div>
+                    </div>
+                    <p class="field-hint">键帽按添加顺序排列，每行最多 8 个。鼠标按键显示在鼠标轮廓内。</p>
+                    <div class="overlay-selected-keys" data-selected-keys aria-label="已选显示按键"></div>
+                    <input type="search" placeholder="搜索按键（支持中文，如：侧键、滚轮、空格、回车）" aria-label="搜索显示按键" />
+                    <div class="overlay-key-options" data-key-options aria-label="可显示的按键"></div>
+                    <p class="field-hint" data-key-empty hidden>没有匹配的按键</p>
+                  </div>
+                </div>
+
+                <div class="overlay-field">
+                  <div class="overlay-row-title">
+                    <strong>按下高亮白名单</strong>
+                    <label class="switch">
+                      <input id="overlayWhitelistSwitch" type="checkbox" role="switch" aria-label="按下高亮白名单" />
+                      <span class="switch-slider" aria-hidden="true"></span>
+                    </label>
+                  </div>
+                  <p class="field-hint">启用后，只有选中的键盘、鼠标按键和滚轮方向按下才会高亮；不在名单内（如未选中的侧键）按下也不亮。</p>
+                  <div class="overlay-key-panel" data-overlay-key-picker="highlight_keys" hidden>
+                    <div class="overlay-key-header">
+                      <strong>允许高亮 <span data-key-count class="overlay-key-count"></span></strong>
+                      <div class="overlay-key-actions">
+                        <button type="button" class="mini-btn" data-key-action="layout">选中当前布局</button>
+                        <button type="button" class="mini-btn" data-key-action="clear">清空</button>
+                      </div>
+                    </div>
+                    <div class="overlay-selected-keys" data-selected-keys aria-label="白名单已选按键"></div>
+                    <input type="search" placeholder="搜索按键（支持中文，如：侧键、滚轮、空格、回车）" aria-label="搜索高亮白名单" />
+                    <div class="overlay-key-options" data-key-options aria-label="可加入白名单的按键"></div>
+                    <p class="field-hint" data-key-empty hidden>没有匹配的按键</p>
+                  </div>
+                </div>
+
+                <div class="overlay-field">
+                  <div class="overlay-row-title">
+                    <label for="overlayScaleRange">缩放</label>
+                    <label class="overlay-value"><input id="overlayScaleValue" type="number" min="60" max="240" step="1" value="100" aria-label="缩放百分比" /><span>%</span></label>
+                  </div>
+                  <input id="overlayScaleRange" type="range" min="60" max="240" step="1" value="100" />
+                </div>
+
+                <div class="overlay-field">
+                  <div class="overlay-row-title">
+                    <label for="overlayOpacityRange">不透明度</label>
+                    <label class="overlay-value"><input id="overlayOpacityValue" type="number" min="35" max="100" step="1" value="100" aria-label="不透明度百分比" /><span>%</span></label>
+                  </div>
+                  <input id="overlayOpacityRange" type="range" min="35" max="100" step="1" value="100" />
+                </div>
+
+                <div class="overlay-field">
+                  <div class="overlay-row-title">
+                    <label for="overlayHoldRange">松手后保留</label>
+                    <label class="overlay-value"><input id="overlayHoldValue" type="number" min="0" max="400" step="1" value="90" aria-label="松手后保留毫秒数" /><span>ms</span></label>
+                  </div>
+                  <input id="overlayHoldRange" type="range" min="0" max="400" step="1" value="90" />
+                </div>
+
+                <div class="overlay-field">
+                  <label>高亮配色</label>
+                  <div class="seg overlay-theme-seg" id="overlayThemeSeg" role="group" aria-label="高亮配色">
+                    <button type="button" class="seg-btn" data-overlay-theme="amber"><span class="overlay-theme-dot" style="background:#f3dc72"></span>琥珀</button>
+                    <button type="button" class="seg-btn" data-overlay-theme="coral"><span class="overlay-theme-dot" style="background:#ff786e"></span>珊瑚</button>
+                    <button type="button" class="seg-btn" data-overlay-theme="cyan"><span class="overlay-theme-dot" style="background:#62ddeb"></span>青</button>
+                    <button type="button" class="seg-btn" data-overlay-theme="azure"><span class="overlay-theme-dot" style="background:#66a3ff"></span>蔚蓝</button>
+                    <button type="button" class="seg-btn" data-overlay-theme="violet"><span class="overlay-theme-dot" style="background:#b98eff"></span>紫罗兰</button>
+                    <button type="button" class="seg-btn" data-overlay-theme="magenta"><span class="overlay-theme-dot" style="background:#f398c8"></span>品红</button>
+                    <button type="button" class="seg-btn" data-overlay-theme="lime"><span class="overlay-theme-dot" style="background:#b7e978"></span>青柠</button>
+                    <button type="button" class="seg-btn" data-overlay-theme="mono"><span class="overlay-theme-dot" style="background:#f3f1e9"></span>单色</button>
+                    <button type="button" class="seg-btn" data-overlay-theme="custom"><span class="overlay-theme-dot is-custom"></span>自定义</button>
+                  </div>
+                  <div id="overlayCustomColors" class="overlay-colors-wrap" hidden>
+                    <div class="overlay-colors">
+                      <div class="overlay-color">
+                        <label for="overlayActiveColor">实体按键</label>
+                        <div class="overlay-color-inputs">
+                          <input id="overlayActiveColor" type="color" value="#f3dc72" />
+                          <input id="overlayActiveHex" type="text" value="#f3dc72" spellcheck="false" aria-label="实体按键十六进制颜色" />
+                        </div>
+                      </div>
+                      <div class="overlay-color">
+                        <label for="overlayInjectedColor">宏注入按键</label>
+                        <div class="overlay-color-inputs">
+                          <input id="overlayInjectedColor" type="color" value="#68ddf0" />
+                          <input id="overlayInjectedHex" type="text" value="#68ddf0" spellcheck="false" aria-label="宏注入按键十六进制颜色" />
+                        </div>
+                      </div>
+                      <div class="overlay-color">
+                        <label for="overlayStrokeColor">边框与字母</label>
+                        <div class="overlay-color-inputs">
+                          <input id="overlayStrokeColor" type="color" value="#f3f1e9" />
+                          <input id="overlayStrokeHex" type="text" value="#f3f1e9" spellcheck="false" aria-label="边框与字母十六进制颜色" />
+                        </div>
+                      </div>
+                    </div>
+                    <div class="overlay-color-tools">
+                      <div class="seg overlay-swatch-target" id="overlayColorTargetSeg" role="group" aria-label="调色板填入目标">
+                        <button type="button" class="seg-btn active" data-color-target="active_color">实体</button>
+                        <button type="button" class="seg-btn" data-color-target="injected_color">宏注入</button>
+                        <button type="button" class="seg-btn" data-color-target="stroke_color">边框</button>
+                      </div>
+                      <div id="overlayQuickSwatches" class="overlay-quick-swatches" role="group" aria-label="常用色板"></div>
+                      <div class="overlay-color-actions">
+                        <button type="button" class="mini-btn" id="btnOverlaySwapColors" title="交换实体按键与宏注入高亮颜色">对调两色</button>
+                        <button type="button" class="mini-btn" id="btnOverlayResetColors">默认配色</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="overlay-col">
+                <div class="overlay-row">
+                  <div class="overlay-row-text">
+                    <strong>底板</strong>
+                    <p class="field-hint">在键帽后面画一层深色圆角背景，浅色画面下更清楚。</p>
+                  </div>
+                  <label class="switch">
+                    <input id="overlayBgSwitch" type="checkbox" role="switch" aria-label="底板" />
+                    <span class="switch-slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="overlay-row">
+                  <div class="overlay-row-text">
+                    <strong>字母标签</strong>
+                    <p class="field-hint">关掉只剩空白键帽，适合极简风格。</p>
+                  </div>
+                  <label class="switch">
+                    <input id="overlayLabelsSwitch" type="checkbox" role="switch" aria-label="字母标签" />
+                    <span class="switch-slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="overlay-row">
+                  <div class="overlay-row-text">
+                    <strong>鼠标区</strong>
+                    <p class="field-hint">左右键、中键、侧键 X1 / X2 与滚轮方向。</p>
+                  </div>
+                  <label class="switch">
+                    <input id="overlayMouseSwitch" type="checkbox" role="switch" aria-label="鼠标区" />
+                    <span class="switch-slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="overlay-row">
+                  <div class="overlay-row-text">
+                    <strong>滚轮方向</strong>
+                    <p class="field-hint">上滚亮上半，下滚亮下半。关闭后仍可显示鼠标中键。</p>
+                  </div>
+                  <label class="switch">
+                    <input id="overlayWheelSwitch" type="checkbox" role="switch" aria-label="滚轮方向" />
+                    <span class="switch-slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="overlay-row">
+                  <div class="overlay-row-text">
+                    <strong>区分宏注入</strong>
+                    <p class="field-hint">宏发出的按键用另一种颜色，方便分辨"人手按的"和"宏打的"。</p>
+                  </div>
+                  <label class="switch">
+                    <input id="overlayInjSwitch" type="checkbox" role="switch" aria-label="区分宏注入" />
+                    <span class="switch-slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="overlay-row">
+                  <div class="overlay-row-text">
+                    <strong>点击穿透</strong>
+                    <p class="field-hint">开着时鼠标直接穿过浮层，不会挡住游戏；要先关掉才能拖动位置。</p>
+                  </div>
+                  <label class="switch">
+                    <input id="overlayClickThroughSwitch" type="checkbox" role="switch" aria-label="点击穿透" />
+                    <span class="switch-slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="overlay-field">
+                  <label>位置锚点</label>
+                  <div class="seg" id="overlayAnchorSeg" role="group" aria-label="位置锚点">
+                    <button type="button" class="seg-btn" data-overlay-anchor="bottom-left">左下</button>
+                    <button type="button" class="seg-btn" data-overlay-anchor="bottom-right">右下</button>
+                    <button type="button" class="seg-btn" data-overlay-anchor="top-left">左上</button>
+                    <button type="button" class="seg-btn" data-overlay-anchor="top-right">右上</button>
+                  </div>
+                  <div class="overlay-offsets">
+                    <label>边距 X <input id="overlayOffsetX" type="number" min="-4000" max="4000" step="1" /> px</label>
+                    <label>边距 Y <input id="overlayOffsetY" type="number" min="-4000" max="4000" step="1" /> px</label>
+                  </div>
+                  <p class="field-hint">拖动过位置后以拖动结果为准；点「回到锚点」恢复按边距摆放。</p>
+                </div>
+
+                <div class="overlay-actions">
+                  <button id="btnOverlayJump" class="mini-btn" type="button" title="把浮层移到当前鼠标位置">定位到鼠标</button>
+                  <button id="btnOverlayDrag" class="mini-btn" type="button" title="临时取消穿透，按住浮层即可拖动">拖动位置</button>
+                  <button id="btnOverlayResetPos" class="mini-btn" type="button">回到锚点</button>
+                  <button id="btnOverlayRefresh" class="mini-btn" type="button">刷新状态</button>
+                  <button id="btnOverlayReset" class="mini-btn danger" type="button">恢复默认</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="overlay-tips">
+              <p><strong>看不到浮层？</strong>先确认「启用浮层」和「显示浮层」都开着；再看状态条里钩子是否运行。</p>
+              <p><strong>游戏是管理员身份？</strong>本程序也得用管理员身份启动，否则浮层会被盖住、按键也不亮。</p>
+              <p><strong>独占全屏？</strong>切成无边框窗口模式，独占全屏下任何浮层都盖不上去。</p>
+            </div>
           </div>
         </div>
       </section>

@@ -7,6 +7,7 @@ mod core;
 mod engine;
 mod executor;
 mod macro_io;
+mod overlay;
 mod recorder;
 mod webview_host;
 
@@ -31,6 +32,9 @@ fn main() {
         }
     }
 
+    // Lock PerMonitorV2 DPI awareness and AppUserModelID before AppState spins up hooks/drivers.
+    webview_host::init_windows_process_ui();
+
     let paths = AppPaths::detect();
     if let Err(err) = paths.ensure_dirs() {
         let message = format!("初始化目录失败: {err}");
@@ -39,6 +43,8 @@ fn main() {
             std::process::exit(1);
         }
         eprintln!("{message}");
+        webview_host::show_error_dialog("SuperFaye Macro 启动失败", &message);
+        std::process::exit(1);
     }
     let console = Arc::new(RingConsole::default());
     let state = Arc::new(AppState::new(paths, console));
@@ -50,7 +56,9 @@ fn main() {
     }
 
     if let Err(err) = webview_host::run_desktop_app(state) {
-        eprintln!("启动桌面窗口失败: {err}");
+        let message = format!("启动桌面窗口失败:\n\n{err}");
+        eprintln!("{message}");
+        webview_host::show_error_dialog("SuperFaye Macro 启动失败", &message);
         std::process::exit(1);
     }
 }

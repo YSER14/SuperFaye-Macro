@@ -1,6 +1,6 @@
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
@@ -16,7 +16,8 @@ use crate::core::response::{err_detail, err_msg, ok_fields};
 use crate::engine::hooks::{GlobalHookHub, HookEvent, hotkey_matches_norm, normalize_hotkey_name};
 use crate::engine::precision::now_ns;
 use crate::macro_io::parser::read_macro_file;
-use crate::recorder::simplify_tool::{build_macro_from_events, save_compact_macro};
+use crate::recorder::export::write_recording_set;
+use crate::recorder::simplify_tool::build_macro_from_events;
 use crate::recorder::trajectory_lib::{
     ActionStamp, TrackSegment, TrackSimplifyConfig, compute_action_delay_ns_list,
     merge_and_simplify_tracks,
@@ -47,6 +48,7 @@ struct RecorderBuffer {
     start_mode: String,
     start_delay_seconds: f64,
     record_start_ns: Option<u64>,
+    record_stop_ns: Option<u64>,
     armed_at_ns: u64,
     scheduled_start_ns: Option<u64>,
     last_mouse_pos: Option<(i32, i32)>,
@@ -73,6 +75,7 @@ impl RecorderBuffer {
             start_mode: mode,
             start_delay_seconds: delay_s,
             record_start_ns: None,
+            record_stop_ns: None,
             armed_at_ns: 0,
             scheduled_start_ns: None,
             last_mouse_pos: None,
@@ -160,7 +163,7 @@ impl RecorderBuffer {
         now_ns >= self.armed_at_ns && self.record_start_ns.is_none_or(|start| now_ns >= start)
     }
 
-    fn can_capture_event(&mut self, now_ns: u64, is_valid_action: bool, console: &RingConsole) -> bool {
+    fn can_capture_event(&mut self, now_ns: u64, can_trigger: bool, console: &RingConsole) -> bool {
         if !self.is_armed || !self.accepts_capture_timestamp(now_ns) {
             return false;
         }
@@ -168,7 +171,7 @@ impl RecorderBuffer {
         if self.is_recording {
             return true;
         }
-        if self.start_mode == "first_event" && is_valid_action {
+        if self.start_mode == "first_event" && can_trigger {
             if let Some(sched) = self.scheduled_start_ns {
                 if now_ns >= sched {
                     self.is_recording = true;
@@ -184,13 +187,69 @@ impl RecorderBuffer {
     }
 }
 
+struct RecordingSnapshot {
+    actions: Vec<ActionStamp>,
+    carried_count: usize,
+    tracks: Vec<TrackSegment>,
+    anchor: Option<u64>,
+}
+
+struct RecordingSaveJob {
+    snapshot: RecordingSnapshot,
+    config: TrackSimplifyConfig,
+    targets: [(&'static str, PathBuf); 3],
+    reply: Option<mpsc::Sender<Value>>,
+}
+
+impl RecordingSaveJob {
+    fn run(self, console: &RingConsole) {
+        let result = match RecorderService::build_snapshot_macros(self.snapshot, &self.config) {
+            Ok((full, action, track)) if full.is_empty() && action.is_empty() && track.is_empty() => {
+                console.info(">>> [保存] 无可用录制数据");
+                Ok(())
+            }
+            Ok((full, action, track)) => {
+                write_recording_set(&self.targets, [&full, &action, &track]).map(|()| {
+                    console.info(format!(
+                        ">>> [保存] 输出完成：完整={} | 按键={} | 轨迹={}",
+                        full.len(), action.len(), track.len(),
+                    ));
+                })
+            }
+            Err(err) => Err(err),
+        };
+        let response = match result {
+            Ok(()) => ok_fields([("saved", json!(true))]),
+            Err(err) => {
+                console.warn(format!(">>> [保存] 保存录制失败：{err}"));
+                err_detail("保存录制失败", err)
+            }
+        };
+        if let Some(reply) = self.reply {
+            let _ = reply.send(response);
+        }
+    }
+}
+
+struct RecordingSaveWorker {
+    sender: mpsc::Sender<RecordingSaveJob>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+#[derive(Default)]
+struct RecordingSaveQueue {
+    worker: Option<RecordingSaveWorker>,
+    closed: bool,
+}
+
 /// Manages 3D macro + camera track recording service backed by `GlobalHookHub`.
 pub struct RecorderService {
     paths: AppPaths,
     console: Arc<RingConsole>,
     config: Arc<ConfigStore>,
     buf: Mutex<RecorderBuffer>,
-    save_lock: Mutex<()>,
+    save_queue: Mutex<RecordingSaveQueue>,
+    service_lifecycle: Mutex<()>,
     running: AtomicBool,
     priority_boosted: AtomicBool,
     hook_sub_id: Mutex<Option<u64>>,
@@ -209,7 +268,8 @@ impl RecorderService {
             console,
             config,
             buf: Mutex::new(RecorderBuffer::new(mode, delay_s)),
-            save_lock: Mutex::new(()),
+            save_queue: Mutex::new(RecordingSaveQueue::default()),
+            service_lifecycle: Mutex::new(()),
             running: AtomicBool::new(false),
             priority_boosted: AtomicBool::new(false),
             hook_sub_id: Mutex::new(None),
@@ -226,6 +286,10 @@ impl RecorderService {
     }
 
     pub fn start_service(self: &Arc<Self>) -> Value {
+        let _lifecycle = self.service_lifecycle.lock();
+        if self.save_queue.lock().closed {
+            return err_msg("录制服务正在关闭");
+        }
         let hub = GlobalHookHub::global();
         let bind_core = self.config.get_i64("recorder", "BIND_CPU_CORE", -1) as i32;
         hub.set_hook_thread_core(bind_core);
@@ -267,13 +331,19 @@ impl RecorderService {
     }
 
     pub fn stop_service(&self) -> Value {
+        let _lifecycle = self.service_lifecycle.lock();
+        self.stop_service_locked();
+        ok_fields([("stopped", json!(true)), ("running", json!(false))])
+    }
+
+    fn stop_service_locked(&self) {
+        self.running.store(false, Ordering::Release);
         let hub = GlobalHookHub::global();
         hub.set_track_mouse_move(false);
         hub.set_hook_thread_core(-1);
         if let Some(id) = self.hook_sub_id.lock().take() {
             hub.unsubscribe(id);
         }
-        self.running.store(false, Ordering::Release);
         self.stop_recording();
         {
             let mut g = self.buf.lock();
@@ -287,7 +357,22 @@ impl RecorderService {
             }
         }
         hub.stop_if_unused();
-        ok_fields([("stopped", json!(true)), ("running", json!(false))])
+    }
+
+    pub(crate) fn shutdown(&self) {
+        let _lifecycle = self.service_lifecycle.lock();
+        self.stop_service_locked();
+        let worker = {
+            let mut queue = self.save_queue.lock();
+            queue.closed = true;
+            queue.worker.take()
+        };
+        if let Some(RecordingSaveWorker { sender, thread }) = worker {
+            drop(sender);
+            if thread.join().is_err() {
+                self.console.warn(">>> [保存] 录制保存线程异常退出");
+            }
+        }
     }
 
     pub fn service_state(&self) -> Value {
@@ -364,6 +449,7 @@ impl RecorderService {
             g.is_armed = true;
             g.is_recording = false;
             g.record_start_ns = None;
+            g.record_stop_ns = None;
             g.armed_at_ns = now_ns;
             g.scheduled_start_ns = Some(scheduled_start);
             g.clear_pending_raw();
@@ -390,20 +476,30 @@ impl RecorderService {
     }
 
     pub fn stop_recording(&self) -> Value {
-        let was_active = {
-            let mut g = self.buf.lock();
-            let was = g.is_armed || g.is_recording || g.scheduled_start_ns.is_some();
-            g.flush_pending_raw();
-            g.is_armed = false;
-            g.is_recording = false;
-            g.scheduled_start_ns = None;
-            self.sync_track_mouse_move(false);
-            was
-        };
+        self.stop_recording_at(perf_ns())
+    }
+
+    fn stop_recording_at(&self, stop_ns: u64) -> Value {
+        let max_seconds = self.config.hot_snapshot().rec_max_record_seconds;
+        let mut g = self.buf.lock();
+        self.stop_buffer(&mut g, stop_ns, max_seconds);
+        ok_fields([("stopped", json!(true))])
+    }
+
+    fn stop_buffer(&self, g: &mut RecorderBuffer, stop_ns: u64, max_seconds: f64) {
+        let was_active = g.is_armed || g.is_recording || g.scheduled_start_ns.is_some();
+        g.flush_pending_raw();
+        if g.is_recording {
+            Self::prune_window(max_seconds, g, stop_ns);
+            g.record_stop_ns = Some(stop_ns);
+        }
+        g.is_armed = false;
+        g.is_recording = false;
+        g.scheduled_start_ns = None;
+        self.sync_track_mouse_move(false);
         if was_active {
             self.console.info(">>> [状态] 已停止录制");
         }
-        ok_fields([("stopped", json!(true))])
     }
 
     pub fn clear_buffer(&self) -> Value {
@@ -417,6 +513,7 @@ impl RecorderService {
             g.stop_hotkey_held = false;
             g.last_stop_hotkey_ts = None;
             g.record_start_ns = None;
+            g.record_stop_ns = None;
             g.scheduled_start_ns = None;
             g.is_armed = false;
             g.is_recording = false;
@@ -456,41 +553,57 @@ impl RecorderService {
         })
     }
 
-    pub fn build_output_macros(&self) -> Result<(Vec<Value>, Vec<Value>, Vec<Value>), String> {
-        let (lib_actions, carried_count, lib_tracks, anchor_opt) = {
-            let g = self.buf.lock();
-            let start = g.window_cutoff_ns;
-            let lib_tracks: Vec<_> = g.tracks.iter().filter_map(|track| {
-                let start_ns = track.start_ns.max(start);
-                if start_ns >= track.end_ns {
-                    return None;
-                }
-                let keep = (track.end_ns - start_ns) as f64 / (track.end_ns - track.start_ns) as f64;
-                Some(TrackSegment {
-                    start_ns,
-                    end_ns: track.end_ns,
-                    dx: track.dx * keep,
-                    dy: track.dy * keep,
-                })
-            }).collect();
-            if g.actions.is_empty() && lib_tracks.is_empty() {
-                return Ok((Vec::new(), Vec::new(), Vec::new()));
+    fn capture_snapshot(g: &RecorderBuffer) -> RecordingSnapshot {
+        let start = g.window_cutoff_ns;
+        let tracks: Vec<_> = g.tracks.iter().filter_map(|track| {
+            let start_ns = track.start_ns.max(start);
+            if start_ns >= track.end_ns {
+                return None;
             }
-            let carried_count = g.held_at_window_start.len();
-            let lib_actions: Vec<_> = g.held_at_window_start.iter().chain(&g.actions)
-                .map(|action| ActionStamp {
-                    ts_ns: action.ts_ns.max(start),
-                    cmd: action.cmd.clone(),
-                    key: action.key.clone(),
-                })
-                .collect();
-            let anchor = if carried_count > 0 { Some(start) } else { g.record_start_ns };
-            (lib_actions, carried_count, lib_tracks, anchor)
-        };
+            let keep = (track.end_ns - start_ns) as f64 / (track.end_ns - track.start_ns) as f64;
+            Some(TrackSegment {
+                start_ns,
+                end_ns: track.end_ns,
+                dx: track.dx * keep,
+                dy: track.dy * keep,
+            })
+        }).collect();
+        let carried_count = g.held_at_window_start.len();
+        let mut actions: Vec<_> = g.held_at_window_start.iter().chain(&g.actions)
+            .map(|action| ActionStamp {
+                ts_ns: action.ts_ns.max(start),
+                cmd: action.cmd.clone(),
+                key: action.key.clone(),
+            })
+            .collect();
+        if g.actions.is_empty() && tracks.is_empty() && carried_count > 0 {
+            let end = g.record_stop_ns.unwrap_or_else(perf_ns).max(start);
+            // Keep the duration of an input held across the entire retained window.
+            actions.extend(g.held_at_window_start.iter().rev().map(|action| ActionStamp {
+                ts_ns: end,
+                cmd: if action.cmd == "kd" { "ku" } else { "mu" }.into(),
+                key: action.key.clone(),
+            }));
+        }
+        let anchor = if carried_count > 0 { Some(start) } else { g.record_start_ns };
+        RecordingSnapshot { actions, carried_count, tracks, anchor }
+    }
 
-        let cfg = self.track_simplify_cfg();
-        let split_tracks = merge_and_simplify_tracks(&lib_tracks, &lib_actions, &cfg)?;
-        let mut action_delays = compute_action_delay_ns_list(&lib_actions, &cfg);
+    pub fn build_output_macros(&self) -> Result<(Vec<Value>, Vec<Value>, Vec<Value>), String> {
+        let snapshot = Self::capture_snapshot(&self.buf.lock());
+        Self::build_snapshot_macros(snapshot, &self.track_simplify_cfg())
+    }
+
+    fn build_snapshot_macros(
+        snapshot: RecordingSnapshot,
+        cfg: &TrackSimplifyConfig,
+    ) -> Result<(Vec<Value>, Vec<Value>, Vec<Value>), String> {
+        let RecordingSnapshot { actions: lib_actions, carried_count, tracks: lib_tracks, anchor: anchor_opt } = snapshot;
+        if lib_actions.is_empty() && lib_tracks.is_empty() {
+            return Ok((Vec::new(), Vec::new(), Vec::new()));
+        }
+        let split_tracks = merge_and_simplify_tracks(&lib_tracks, &lib_actions, cfg)?;
+        let mut action_delays = compute_action_delay_ns_list(&lib_actions, cfg);
         action_delays[..carried_count].fill(0);
 
         let min_act = lib_actions.iter().map(|a| a.ts_ns).min();
@@ -512,34 +625,49 @@ impl RecorderService {
         Ok((full, action, track))
     }
 
-    pub fn save_recording(&self) -> Value {
-        let _save_guard = self.save_lock.lock();
-        let outputs = match self.build_output_macros() {
-            Ok(o) => o,
-            Err(err) => return err_detail("保存录制失败", err),
+    fn queue_save(
+        &self,
+        buffer: &RecorderBuffer,
+        reply: Option<mpsc::Sender<Value>>,
+    ) -> Result<(), String> {
+        let job = RecordingSaveJob {
+            snapshot: Self::capture_snapshot(buffer),
+            config: self.track_simplify_cfg(),
+            targets: self.output_target_paths(),
+            reply,
         };
-        if outputs.0.is_empty() && outputs.1.is_empty() && outputs.2.is_empty() {
-            self.console.info(">>> [保存] 无可用录制数据");
-            return ok_fields([("saved", json!(true))]);
+        let mut queue = self.save_queue.lock();
+        if queue.closed {
+            return Err("录制保存服务正在关闭".into());
+        }
+        if queue.worker.is_none() {
+            let (tx, rx) = mpsc::channel::<RecordingSaveJob>();
+            let console = Arc::clone(&self.console);
+            let thread = std::thread::Builder::new()
+                .name("RecorderSaveWorker".into())
+                .spawn(move || {
+                    for job in rx {
+                        job.run(&console);
+                    }
+                })
+                .map_err(|err| format!("无法启动录制保存线程：{err}"))?;
+            queue.worker = Some(RecordingSaveWorker { sender: tx, thread });
         }
 
-        let targets = self.output_target_paths();
-        if let Err(err) = save_compact_macro(&targets[0].1, &outputs.0) {
-            return err_detail("保存完整宏失败", err);
+        let worker = queue.worker.as_ref().expect("save worker was initialized");
+        if worker.sender.send(job).is_err() {
+            queue.worker = None;
+            return Err("录制保存线程已退出".into());
         }
-        if let Err(err) = save_compact_macro(&targets[1].1, &outputs.1) {
-            return err_detail("保存按键宏失败", err);
+        Ok(())
+    }
+
+    pub fn save_recording(&self) -> Value {
+        let (reply, response) = mpsc::channel();
+        if let Err(err) = self.queue_save(&self.buf.lock(), Some(reply)) {
+            return err_detail("保存录制失败", err);
         }
-        if let Err(err) = save_compact_macro(&targets[2].1, &outputs.2) {
-            return err_detail("保存轨迹宏失败", err);
-        }
-        self.console.info(format!(
-            ">>> [保存] 输出完成：完整={} | 按键={} | 轨迹={}",
-            outputs.0.len(),
-            outputs.1.len(),
-            outputs.2.len()
-        ));
-        ok_fields([("saved", json!(true))])
+        response.recv().unwrap_or_else(|_| err_msg("录制保存线程已退出"))
     }
 
     pub fn get_recording_macros(&self, kind: &str) -> Value {
@@ -614,10 +742,10 @@ impl RecorderService {
             } else {
                 cursor_seq as u64
             };
-            let new_actions: Vec<RecAction> =
-                g.actions.iter().filter(|a| a.seq > cursor).cloned().collect();
-            let new_tracks: Vec<RecTrack> =
-                g.tracks.iter().filter(|t| t.seq > cursor).cloned().collect();
+            let first_action = g.actions.partition_point(|a| a.seq <= cursor);
+            let first_track = g.tracks.partition_point(|t| t.seq <= cursor);
+            let new_actions: Vec<RecAction> = g.actions.range(first_action..).cloned().collect();
+            let new_tracks: Vec<RecTrack> = g.tracks.range(first_track..).cloned().collect();
             (
                 g.is_armed,
                 g.is_recording,
@@ -824,12 +952,15 @@ impl RecorderService {
                         }
                     } else {
                         let mut g = self.buf.lock();
-                        g.pressed_hotkeys.remove(&key_norm);
+                        let was_handled = g.pressed_hotkeys.remove(&key_norm);
                         if hotkey_matches_norm(&snap.rec_stop_hotkey, &key_norm)
                             || hotkey_matches_norm(&snap.rec_arm_hotkey, &key_norm)
                         {
                             g.stop_hotkey_held = false;
                             g.last_stop_hotkey_ts = None;
+                        }
+                        if was_handled {
+                            return;
                         }
                     }
                 }
@@ -905,7 +1036,8 @@ impl RecorderService {
                 }
                 Self::prune_window(snap.rec_max_record_seconds, &mut g, now_ns);
                 g.try_activate_if_due(now_ns, &self.console);
-                if !record_track || !g.can_capture_event(now_ns, false, &self.console) {
+                let has_motion = *dx != 0 || *dy != 0;
+                if !record_track || !g.can_capture_event(now_ns, has_motion, &self.console) {
                     g.clear_pending_raw();
                     g.last_sample_ns = Some(now_ns);
                     return;
@@ -974,22 +1106,20 @@ impl RecorderService {
                     g.last_sample_ns = Some(now_ns);
                     return;
                 }
-                let Some((px, py)) = g.last_mouse_pos else {
+                let previous = g.last_mouse_pos;
+                g.last_mouse_pos = Some((*x, *y));
+                if !g.can_capture_event(now_ns, previous != Some((*x, *y)), &self.console) {
                     g.clear_pending_raw();
-                    g.last_mouse_pos = Some((*x, *y));
-                    g.last_sample_ns = Some(now_ns);
-                    return;
-                };
-                if !g.can_capture_event(now_ns, false, &self.console) {
-                    g.clear_pending_raw();
-                    g.last_mouse_pos = Some((*x, *y));
                     g.last_sample_ns = Some(now_ns);
                     return;
                 }
+                let Some((px, py)) = previous else {
+                    g.last_sample_ns = Some(now_ns);
+                    return;
+                };
                 g.pending_raw_dx += (f64::from(*x) - f64::from(px)) * scale;
                 g.pending_raw_dy += (f64::from(*y) - f64::from(py)) * scale;
                 g.pending_raw_end_ns = Some(now_ns);
-                g.last_mouse_pos = Some((*x, *y));
                 if interval_ms > 0.0 {
                     if let Some(last) = g.last_sample_ns {
                         let min_ns = (interval_ms * 1_000_000.0) as u64;
@@ -1048,6 +1178,7 @@ impl RecorderService {
         key_norm: &str,
         raw_ts_ns: u64,
     ) -> bool {
+        let event_ns = if raw_ts_ns == 0 { perf_ns() } else { raw_ts_ns };
         if hotkey_matches_norm(&snap.rec_arm_hotkey, key_norm) {
             let mut g = self.buf.lock();
             if !g.pressed_hotkeys.insert(key_norm.to_string()) {
@@ -1060,7 +1191,7 @@ impl RecorderService {
             }
             drop(g);
             if was_active {
-                self.stop_recording();
+                self.stop_recording_at(event_ns);
             } else {
                 let m = self.config.get_str("recorder", "START_MODE", "delayed");
                 let d = self.config.get_f64("recorder", "START_DELAY_SECONDS", 0.2);
@@ -1079,7 +1210,7 @@ impl RecorderService {
             g.last_stop_hotkey_ts = Some(raw_ts_ns);
             g.stop_hotkey_held = true;
             drop(g);
-            self.stop_recording();
+            self.stop_recording_at(event_ns);
             return true;
         }
         if hotkey_matches_norm(&snap.rec_save_hotkey, key_norm) {
@@ -1087,16 +1218,10 @@ impl RecorderService {
             if !g.pressed_hotkeys.insert(key_norm.to_string()) {
                 return true;
             }
-            let _ = raw_ts_ns;
-            drop(g);
-            self.stop_recording();
-            let rec = Arc::clone(self);
-            std::thread::Builder::new()
-                .name("RecorderSaveWorker".into())
-                .spawn(move || {
-                    let _ = rec.save_recording();
-                })
-                .ok();
+            self.stop_buffer(&mut g, event_ns, snap.rec_max_record_seconds);
+            if let Err(err) = self.queue_save(&g, None) {
+                self.console.warn(format!(">>> [保存] 保存录制失败：{err}"));
+            }
             return true;
         }
         if hotkey_matches_norm(&snap.rec_clear_hotkey, key_norm) {
@@ -1264,6 +1389,256 @@ fn sanitize_filename_component(raw: &str, fallback: &str) -> String {
 mod tests {
     use super::*;
 
+    fn export_test_recorder(root: &std::path::Path) -> Arc<RecorderService> {
+        let paths = AppPaths {
+            project_root: root.to_path_buf(),
+            webui_dir: root.join("webui"),
+            macros_dir: root.join("宏"),
+            appdata_dir: root.join("appdata"),
+            webview_data_dir: root.join("appdata/webview"),
+            automation_dir: root.join("appdata/automation"),
+            templates_dir: root.join("appdata/templates"),
+            logs_dir: root.join("logs"),
+            interception_dll: root.join("x.dll"),
+            param_config_path: root.join("p.json"),
+            schemes_path: root.join("s.json"),
+            group_lib_path: root.join("g.json"),
+            ai_config_path: root.join("ai.json"),
+            assistant_db_path: root.join("a.sqlite3"),
+        };
+        let config = Arc::new(ConfigStore::load_or_default(&paths.param_config_path));
+        RecorderService::new(paths, Arc::new(RingConsole::default()), config)
+    }
+
+    fn add_recorded_key(recorder: &RecorderService, key: &str, time: u64) {
+        let mut buffer = recorder.buf.lock();
+        for (ts_ns, cmd) in [(time, "kd"), (time + 1_000_000, "ku")] {
+            let seq = buffer.next_seq();
+            buffer.push_action(RecAction { seq, ts_ns, cmd: cmd.into(), key: key.into() });
+        }
+    }
+
+    #[test]
+    fn first_event_tracks_survive_f9_clear_shutdown_and_replay() {
+        use crate::engine::input_sendinput::MouseBtn;
+        use crate::executor::compiler::{ActionOp, CompiledStep, compile_macro};
+        use crate::executor::runner::{ExecOptions, InputSender, execute_macro_once};
+        use std::time::{Duration, Instant};
+
+        #[derive(Default)]
+        struct Replay(Mutex<(i32, i32)>);
+        impl InputSender for Replay {
+            fn send_step(&self, step: &CompiledStep) -> Result<(), String> {
+                if let ActionOp::MouseMoveRel { dx, dy } = step.op {
+                    let mut motion = self.0.lock();
+                    motion.0 += dx;
+                    motion.1 += dy;
+                }
+                Ok(())
+            }
+
+            fn release_key(&self, _: u16) -> Result<(), String> { Ok(()) }
+            fn release_mouse(&self, _: MouseBtn) -> Result<(), String> { Ok(()) }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = export_test_recorder(dir.path());
+        let app = Arc::new(crate::bridge::AppState::new(
+            fixture.paths.clone(),
+            Arc::new(RingConsole::default()),
+        ));
+        let rec = &app.recorder;
+        for (key, value) in [
+            ("ENABLE_RECORD_ACTIONS", json!(false)),
+            ("ENABLE_RECORD_TRACK", json!(true)),
+            ("ENABLE_ULTRA_LOW_JITTER_RECORD", json!(true)),
+            ("ULTRA_LOW_JITTER_MOUSE_SAMPLE_INTERVAL_MS", json!(0)),
+            ("ENABLE_TRACK_SIMPLIFY", json!(false)),
+            ("MOUSE_MOVE_SCALE", json!(0.4)),
+        ] {
+            app.config.set_value("recorder", key, value);
+        }
+        rec.running.store(true, Ordering::Release);
+        assert_eq!(rec.arm_recording("first_event", 0.05)["ok"], true);
+        let scheduled = rec.buf.lock().scheduled_start_ns.unwrap();
+        let move_at = |dx, dy, ts_ns| rec.on_hook_event(&HookEvent::MouseRawMove {
+            dx, dy, is_self_injected: false, ts_ns,
+        });
+        move_at(1, -1, scheduled - 1);
+        move_at(0, 0, scheduled);
+        assert_eq!(rec.get_recording_state()["recording"]["is_recording"], false);
+        for i in 1..=25 {
+            move_at(1, -1, scheduled + i * 1_000_000);
+        }
+        assert_eq!(rec.get_recording_state()["recording"]["track_count"], 25);
+
+        let (sender, jobs) = mpsc::channel::<RecordingSaveJob>();
+        let (release, gate) = mpsc::channel();
+        let console = Arc::clone(&rec.console);
+        let thread = std::thread::spawn(move || {
+            gate.recv().unwrap();
+            for job in jobs {
+                job.run(&console);
+            }
+        });
+        rec.save_queue.lock().worker = Some(RecordingSaveWorker { sender, thread });
+
+        let snap = app.config.hot_snapshot();
+        let stop_ns = scheduled + 26_000_000;
+        assert!(rec.handle_record_hotkey(&snap, &snap.rec_save_hotkey, stop_ns));
+        assert!(rec.handle_record_hotkey(&snap, &snap.rec_clear_hotkey, stop_ns + 1));
+        assert!(rec.build_output_macros().unwrap().0.is_empty());
+
+        let app_for_thread = Arc::clone(&app);
+        let (closed, finished) = mpsc::channel();
+        let close_worker = std::thread::spawn(move || {
+            app_for_thread.shutdown();
+            closed.send(()).unwrap();
+        });
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !rec.save_queue.lock().closed && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let queue_was_closed = rec.save_queue.lock().closed;
+        let closed_before_export = finished.try_recv().is_ok();
+        release.send(()).unwrap();
+        close_worker.join().unwrap();
+        assert!(queue_was_closed);
+        assert!(!closed_before_export);
+        assert_eq!(rec.save_recording()["ok"], false);
+
+        let full = read_macro_file(&rec.output_target_paths()[0].1).unwrap();
+        let track = read_macro_file(&rec.output_target_paths()[2].1).unwrap();
+        for rows in [&full, &track] {
+            let steps = compile_macro(rows, 1000).unwrap();
+            let sink = Replay::default();
+            let opts = ExecOptions::from_config(&app.config);
+            execute_macro_once(
+                &steps, &AtomicBool::new(false), &AtomicBool::new(false), &sink, &opts,
+            ).unwrap();
+            assert_eq!(*sink.0.lock(), (10, -10));
+        }
+    }
+
+    #[test]
+    fn first_event_accepts_desktop_mouse_motion_and_keeps_its_next_delta() {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = export_test_recorder(dir.path());
+        rec.config.set_value("recorder", "ENABLE_RECORD_ACTIONS", json!(false));
+        rec.running.store(true, Ordering::Release);
+        assert_eq!(rec.arm_recording("first_event", 0.0)["ok"], true);
+        let base = perf_ns();
+        let event = |x, ts_ns| HookEvent::MouseMove {
+            x, y: 5, is_self_injected: false, is_injected: false, ts_ns,
+        };
+        rec.on_hook_event(&event(10, base + 1_000_000));
+        assert_eq!(rec.get_recording_state()["recording"]["is_recording"], true);
+        rec.on_hook_event(&event(14, base + 2_000_000));
+        rec.stop_recording_at(base + 3_000_000);
+        let tracks = &rec.buf.lock().tracks;
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].dx, 4.0);
+    }
+
+    #[test]
+    fn recording_save_hotkey_captures_snapshot_before_clear_and_keeps_request_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = export_test_recorder(dir.path());
+        let (sender, jobs) = mpsc::channel();
+        let thread = std::thread::spawn(|| {});
+        rec.save_queue.lock().worker = Some(RecordingSaveWorker { sender, thread });
+        let config = rec.config.hot_snapshot();
+        let start_ns = perf_ns();
+
+        add_recorded_key(&rec, "w", start_ns);
+        assert!(rec.handle_record_hotkey(&config, &config.rec_save_hotkey, start_ns + 2_000_000));
+        assert!(rec.handle_record_hotkey(&config, &config.rec_clear_hotkey, start_ns + 3_000_000));
+        assert!(rec.build_output_macros().unwrap().0.is_empty());
+
+        add_recorded_key(&rec, "a", start_ns + 4_000_000);
+        assert!(rec.buf.lock().pressed_hotkeys.remove(&config.rec_save_hotkey));
+        assert!(rec.handle_record_hotkey(&config, &config.rec_save_hotkey, start_ns + 6_000_000));
+
+        for key in ["w", "a"] {
+            jobs.try_recv().unwrap().run(&rec.console);
+            let full = read_macro_file(&rec.output_target_paths()[0].1).unwrap();
+            assert_eq!(full[0][1], key);
+            assert_eq!(full[1][1], key);
+        }
+    }
+
+    #[test]
+    fn recording_export_stages_all_outputs_before_replacing_existing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = export_test_recorder(dir.path());
+        let targets = rec.output_target_paths();
+        std::fs::create_dir_all(targets[0].1.parent().unwrap()).unwrap();
+        std::fs::write(&targets[0].1, "old full").unwrap();
+        std::fs::create_dir(&targets[1].1).unwrap();
+        std::fs::write(&targets[2].1, "old track").unwrap();
+        add_recorded_key(&rec, "w", perf_ns());
+
+        let result = rec.save_recording();
+        assert_eq!(result["ok"], false, "{result}");
+        assert_eq!(std::fs::read_to_string(&targets[0].1).unwrap(), "old full");
+        assert_eq!(std::fs::read_to_string(&targets[2].1).unwrap(), "old track");
+        assert_eq!(std::fs::read_dir(targets[0].1.parent().unwrap()).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn recording_export_rolls_back_when_windows_rejects_a_later_replacement() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let rec = export_test_recorder(dir.path());
+        let targets = rec.output_target_paths();
+        std::fs::create_dir_all(targets[0].1.parent().unwrap()).unwrap();
+        std::fs::write(&targets[0].1, "old full").unwrap();
+        std::fs::write(&targets[2].1, "old track").unwrap();
+        // Reading and staging the backup succeeds, but replacement of the final file fails.
+        let locked = std::fs::OpenOptions::new().read(true).share_mode(1).open(&targets[2].1).unwrap();
+        add_recorded_key(&rec, "w", perf_ns());
+
+        let result = rec.save_recording();
+        assert_eq!(result["ok"], false, "{result}");
+        assert!(result["detail"].as_str().unwrap().contains("写入录制输出失败"), "{result}");
+        assert_eq!(std::fs::read_to_string(&targets[0].1).unwrap(), "old full");
+        assert!(!targets[1].1.exists());
+        assert_eq!(std::fs::read_to_string(&targets[2].1).unwrap(), "old track");
+        assert_eq!(std::fs::read_dir(targets[0].1.parent().unwrap()).unwrap().count(), 2);
+
+        drop(locked);
+        let result = rec.save_recording();
+        assert_eq!(result["ok"], true, "{result}");
+        assert_eq!(read_macro_file(&targets[0].1).unwrap()[0][1], "w");
+        assert_eq!(read_macro_file(&targets[1].1).unwrap()[0][1], "w");
+        assert!(read_macro_file(&targets[2].1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn preview_cursor_finds_new_events_across_a_wrapped_and_pruned_buffer() {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = export_test_recorder(dir.path());
+        {
+            let mut buf = rec.buf.lock();
+            buf.actions = VecDeque::with_capacity(4);
+        }
+        let start_ns = perf_ns();
+        for i in 0..3 {
+            add_recorded_key(&rec, "w", start_ns + i * 2_000_000);
+            if i == 1 {
+                let mut buf = rec.buf.lock();
+                buf.actions.drain(..2);
+            }
+        }
+        let preview = rec.get_recording_preview(3, 10);
+        let events = preview["preview"]["events"].as_array().unwrap();
+        assert_eq!(events.iter().map(|row| row["seq"].as_u64().unwrap()).collect::<Vec<_>>(), [4, 5, 6]);
+        assert_eq!(preview["preview"]["cursor"], 6);
+        assert_eq!(rec.get_recording_preview(6, 10)["preview"]["events"], json!([]));
+        assert_eq!(rec.get_recording_preview(-1, 10)["preview"]["events"].as_array().unwrap().len(), 4);
+    }
+
     #[test]
     fn preview_merges_close_moves_and_tracks_cursor() {
         let dir = std::env::temp_dir().join(format!("sf_rec_test_{}", std::process::id()));
@@ -1421,6 +1796,55 @@ mod tests {
             assert!(buf.held_at_window_start.is_empty());
         }
         assert!(rec.build_output_macros().unwrap().1.is_empty());
+    }
+
+    #[test]
+    fn releasing_the_arm_hotkey_does_not_start_or_enter_a_first_event_recording() {
+        let ctx = crate::automation::engine::tests::test_ctx_for(Default::default());
+        let rec = RecorderService::new(ctx.paths.clone(), Arc::clone(&ctx.console), Arc::clone(&ctx.config));
+        ctx.config.set_value("recorder", "START_MODE", json!("first_event"));
+        ctx.config.set_value("recorder", "START_DELAY_SECONDS", json!(0.0));
+        ctx.config.set_value("recorder", "RECORD_ARM_HOTKEY", json!("f7"));
+        ctx.config.set_value("recorder", "ENABLE_RECORD_HOTKEY_ACTIONS", json!(true));
+        rec.running.store(true, Ordering::Release);
+        let event = |name, vk, pressed, ts_ns| HookEvent::Key {
+            name, vk, scan: 0, extended: false, pressed, is_injected: false,
+            is_self_injected: false, ts_ns,
+        };
+        rec.on_hook_event(&event("f7", 0x76, true, perf_ns()));
+        let start = rec.buf.lock().scheduled_start_ns.unwrap();
+        rec.on_hook_event(&event("f7", 0x76, false, start + 1));
+        assert!(!rec.buf.lock().is_recording);
+        rec.on_hook_event(&event("w", 0x57, true, start + 2));
+        rec.on_hook_event(&event("w", 0x57, false, start + 3));
+        let buf = rec.buf.lock();
+        assert!(buf.is_recording);
+        assert_eq!(buf.actions.iter().map(|a| (&*a.cmd, &*a.key)).collect::<Vec<_>>(),
+                   [("kd", "w"), ("ku", "w")]);
+    }
+
+    #[test]
+    fn stopping_after_idling_prunes_expired_actions_and_keeps_a_held_input() {
+        let ctx = crate::automation::engine::tests::test_ctx_for(Default::default());
+        let rec = RecorderService::new(ctx.paths.clone(), Arc::clone(&ctx.console), Arc::clone(&ctx.config));
+        ctx.config.set_value("recorder", "MAX_RECORD_SECONDS", json!(0.25));
+        {
+            let mut buf = rec.buf.lock();
+            buf.is_armed = true;
+            buf.is_recording = true;
+            buf.record_start_ns = Some(0);
+            for (ts_ns, cmd, key) in [(1, "kd", "x"), (2, "ku", "x"), (3, "md", "left")] {
+                let seq = buf.next_seq();
+                buf.push_action(RecAction { seq, ts_ns, cmd: cmd.into(), key: key.into() });
+            }
+        }
+        rec.stop_recording_at(1_000_000_000);
+        let (_, actions, tracks) = rec.build_output_macros().unwrap();
+        assert_eq!(actions.len(), 2, "{actions:?}");
+        assert_eq!(actions[0], json!(["md", "left", 250]));
+        assert_eq!(actions[1][0], "mu");
+        assert_eq!(actions[1][1], "left");
+        assert!(tracks.is_empty());
     }
 
     #[test]
