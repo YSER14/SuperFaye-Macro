@@ -6,7 +6,7 @@
 
 ---
 
-**SuperFaye Launcher**（原 SuperFaye-Macro）是一个基于 **Rust + Windows 原生 WebView2** 构建的本地桌面游戏启动器与键鼠宏自动化工作台。
+**SuperFaye Launcher**（原 SuperFaye-Macro）是面向 Windows 的本地桌面游戏启动器与键鼠宏自动化工作台。Windows 后端使用 Rust 独立重构，桌面界面由 WebView2 承载。
 无需安装 Python 运行时，也无需打开外部浏览器：你录一段真实操作，或者把手里已有的 XMBC 宏串、旧版 JSON 宏丢进去，它就会自动拆开成看得懂、能拖拽编排的动作列表与节点流程图，再配合热键触发方案与底层输入驱动跑起来。
 
 ```mermaid
@@ -128,9 +128,9 @@ flowchart LR
 
 启动页支持显示模式、HDR 与游戏启动联动。插件配置页支持查看版本兼容性、修改 INI 配置、保存预设与管理逻辑帧率配置。详情见 [启动器、插件与切服](docs/guide/launcher-plugins.md)。
 
-## 游戏运行时的性能与稳定（芙芙式托管）
+## 游戏运行时的性能与稳定
 
-芙芙启动器处理"启动器自己在拖累游戏"这件事时，**不改游戏本体**，只管自己：可调进程优先级、最小化/游玩期间回收工作集（GC + `SetProcessWorkingSetSize(-1,-1)`）、停掉后台视频与定时器、自身 CPU 长时间偏高时提醒。SuperFaye 在 `src/launcher/perf.rs` 里按同样思路实现了一套游戏模式：
+游戏运行期间，启动器可调整自身进程优先级、回收工作集、减少后台渲染与轮询，并在自身 CPU 占用持续偏高时提醒。
 
 | 策略 | 行为 |
 | --- | --- |
@@ -149,7 +149,7 @@ flowchart LR
 
 ## 键鼠浮层（直播 / 录屏）
 
-把当前按下的键和鼠标按键实时亮在屏幕上。**不依赖 OBS 插件，也不用 NohBoard**：浮层是一个独立透明窗口，按 HTML/CSS 绘制，位置、布局、配色都在「键鼠浮层」页里调。
+键鼠浮层在独立的透明窗口中实时显示当前按下的键盘和鼠标按键。位置、布局和配色可在「键鼠浮层」页调整。
 
 - **复用现有输入钩子**：和宏监听、录制走同一个 `GlobalHookHub`，不额外多装一层键盘钩子；关掉浮层就退订，不会残留后台监听。
 - **点击穿透**：平时鼠标直接穿过浮层，不挡游戏；要挪位置点「拖动位置」，此时临时取消穿透，按住浮层拖到想要的地方再松手，位置存进 `webui_overlay.json`，下次启动自动回到这里。
@@ -437,10 +437,9 @@ cargo test
 
 ---
 
-## 致谢与开源许可
+## 开源许可
 
 - 本项目基于 [MIT License](LICENSE) 开源（Copyright (c) 2026 YS14）。
-- 最初思想与部分功能设计源自 [Masclrin/MacroDriver-WebUI](https://github.com/Masclrin/MacroDriver-WebUI)。本仓库的 MIT 许可适用于本仓库独立编写及重构的全部 Rust / 前端代码；原上游仓库未显式声明开源协议，涉及原上游原始代码部分请按[上游仓库说明](https://github.com/Masclrin/MacroDriver-WebUI/blob/716160d3cd25631dadd788a49045651620e73883/README.md)遵守相应版权归属。
 - 前端本地打包使用了 Font Awesome Free 6.5.0 图标样式与字库，授权协议见 [webui/vendor/fontawesome/LICENSE.txt](webui/vendor/fontawesome/LICENSE.txt)。
 
 > [!WARNING]
