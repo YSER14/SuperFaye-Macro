@@ -1,4 +1,4 @@
-//! Key/mouse overlay ("键鼠浮层") for SuperFaye-Macro.
+//! Key/mouse overlay ("键鼠浮层") for SuperFaye Launcher.
 //!
 //! The overlay shows which keys and mouse buttons are currently down, so a
 //! recorded run or a streamed game session is readable at a glance. It reuses the

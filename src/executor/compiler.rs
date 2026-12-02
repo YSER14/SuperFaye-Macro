@@ -3,6 +3,10 @@ use serde_json::Value;
 use crate::macro_io::parser::macro_loop_count;
 
 use crate::engine::input_sendinput::{MouseBtn, get_vk, key_identity};
+use crate::launcher::{
+    MacroFpsSetting, MacroFpsTarget, MacroOutboundSetting, parse_macro_fps_row,
+    parse_macro_outbound_row,
+};
 use super::ExecutionError;
 
 pub const DEFAULT_MAX_COMPILED_ACTIONS: usize = 100_000;
@@ -17,6 +21,8 @@ pub enum ActionOp {
     MouseMoveTo { x: i32, y: i32 },
     MouseMoveSmooth { x: i32, y: i32, dur_ms: f64 },
     MouseScroll { delta: i32 },
+    SetFps { target: MacroFpsTarget, value: MacroFpsSetting },
+    Outbound { setting: MacroOutboundSetting },
     Batch(Vec<CompiledStep>),
     /// A loop whose body was compiled once and is expanded at runtime.
     Loop {
@@ -314,6 +320,37 @@ fn compile_list(
                     individual_delays: Vec::new(),
                 });
             }
+            "fps" => {
+                let (value, target) = parse_macro_fps_row(arr)?;
+                reserve(count, 1, limit)?;
+                let shown = match value {
+                    MacroFpsSetting::Fps(fps) => fps.to_string(),
+                    MacroFpsSetting::Off => "off".to_string(),
+                    MacroFpsSetting::Restore => "restore".to_string(),
+                };
+                out.push(CompiledStep {
+                    op: ActionOp::SetFps { target, value },
+                    delay_s: 0.0,
+                    kind: "fps".to_string(),
+                    desc: format!("fps({shown},{})", target.as_str()),
+                    individual_delays: Vec::new(),
+                });
+            }
+            "outbound" => {
+                let setting = parse_macro_outbound_row(arr)?;
+                reserve(count, 1, limit)?;
+                let shown = match setting {
+                    MacroOutboundSetting::PauseMs(ms) => ms.to_string(),
+                    MacroOutboundSetting::Restore => "restore".to_string(),
+                };
+                out.push(CompiledStep {
+                    op: ActionOp::Outbound { setting },
+                    delay_s: 0.0,
+                    kind: "outbound".to_string(),
+                    desc: format!("outbound({shown})"),
+                    individual_delays: Vec::new(),
+                });
+            }
             _ => {
                 let shown = if cmd.is_empty() {
                     arr[0].to_string()
@@ -606,7 +643,16 @@ fn batch_compiled_macro_checked(
     let is_batchable = |item: &CompiledStep| -> bool {
         if matches!(
             item.kind.as_str(),
-            "view" | "wait" | "batch" | "move_to" | "scroll" | "loop" | "tap_scope" | "pending_batch"
+            "view"
+                | "wait"
+                | "batch"
+                | "move_to"
+                | "scroll"
+                | "loop"
+                | "tap_scope"
+                | "pending_batch"
+                | "fps"
+                | "outbound"
         ) {
             return false;
         }
@@ -838,6 +884,8 @@ mod tests {
                 format!("smooth:{x},{y},{:.3}", dur_ms)
             }
             ActionOp::MouseScroll { delta } => format!("scroll:{delta}"),
+            ActionOp::SetFps { target, value } => format!("fps:{value:?}:{target:?}"),
+            ActionOp::Outbound { setting } => format!("outbound:{setting:?}"),
             ActionOp::Batch(items) => {
                 let inner: Vec<_> = items.iter().map(step_fingerprint).collect();
                 format!("batch:{inner:?}")
@@ -1010,5 +1058,70 @@ mod tests {
         assert_eq!(materialized[0].kind, "kd");
         assert_eq!(ms[0], 0, "cross-file tap timing must stay isolated");
         assert!(materialized.iter().any(|s| s.kind == "ku"));
+    }
+
+    #[test]
+    fn fps_step_compiles_without_batching_and_validates_target_rules() {
+        let script = vec![
+            json!(["kd", "w", 0]),
+            json!(["fps", 144, "plugin"]),
+            json!(["ku", "w", 0]),
+            json!(["fps", "restore", "both"]),
+            json!(["fps", 220, "logic"]),
+        ];
+        let compiled = compile_macro(&script, 100_000).unwrap();
+        assert_eq!(compiled.len(), 5);
+        assert!(matches!(
+            compiled[1].op,
+            ActionOp::SetFps {
+                target: MacroFpsTarget::Plugin,
+                value: MacroFpsSetting::Fps(144),
+            }
+        ));
+        assert!(matches!(
+            compiled[3].op,
+            ActionOp::SetFps {
+                target: MacroFpsTarget::Both,
+                value: MacroFpsSetting::Restore,
+            }
+        ));
+        assert!(matches!(
+            compiled[4].op,
+            ActionOp::SetFps {
+                target: MacroFpsTarget::Logic,
+                value: MacroFpsSetting::Fps(220),
+            }
+        ));
+        let batched = batch_compiled_macro(compiled, true, 5.0, 20, true);
+        assert_eq!(batched[1].kind, "fps");
+        assert!(compile_macro(&[json!(["fps", "off", "logic"])], 100_000).is_err());
+    }
+
+    #[test]
+    fn outbound_step_compiles_without_batching_and_validates_range() {
+        let script = vec![
+            json!(["kd", "w", 0]),
+            json!(["outbound", 1100]),
+            json!(["ku", "w", 0]),
+            json!(["outbound", "restore"]),
+        ];
+        let compiled = compile_macro(&script, 100_000).unwrap();
+        assert_eq!(compiled.len(), 4);
+        assert!(matches!(
+            compiled[1].op,
+            ActionOp::Outbound {
+                setting: MacroOutboundSetting::PauseMs(1100),
+            }
+        ));
+        assert!(matches!(
+            compiled[3].op,
+            ActionOp::Outbound {
+                setting: MacroOutboundSetting::Restore,
+            }
+        ));
+        let batched = batch_compiled_macro(compiled, true, 5.0, 20, true);
+        assert_eq!(batched[1].kind, "outbound");
+        assert!(compile_macro(&[json!(["outbound", 50])], 100_000).is_err());
+        assert!(compile_macro(&[json!(["outbound", 70_000])], 100_000).is_err());
     }
 }

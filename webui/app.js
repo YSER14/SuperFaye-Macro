@@ -1,6 +1,8 @@
 import { state, q, qa, showToast } from './modules/app-core.js';
+import { initI18n, onLanguageChange, syncLanguageToBackend, tr } from './modules/core/i18n.js';
 import { renderGlobalParams, bindParamsActions } from './modules/params.js';
 import { bindFontSettings, loadFontSettings } from './modules/font-settings.js';
+import { bindLanguageSettings } from './modules/lang-settings.js';
 import {
   refreshMacros,
   refreshBindings,
@@ -20,8 +22,10 @@ import {
   bindRecorderActions,
 } from './modules/recorder.js';
 import { pollConsole, bindConsoleActions } from './modules/console.js';
-import { refreshSnapshot, refreshListenerButtonState } from './modules/dashboard.js';
+import { bindCryoDetection, refreshSnapshot, refreshListenerButtonState } from './modules/dashboard.js';
 import { bindOverlayActions, refreshOverlaySettings } from './modules/overlay-settings.js';
+import { bindLyreActions, refreshLyre } from './modules/lyre.js';
+import { bindLauncherActions, refreshLauncherOverview } from './modules/launcher.js';
 import { installErrorLogging } from './modules/core/error-log.js';
 
 installErrorLogging('main');
@@ -32,19 +36,31 @@ state.renderActionList = renderActionList;
 state.onSelectMacroForEditor = loadMacroToEditor;
 
 const TAB_META = {
-  macro: { title: '绑定与方案', context: () => state.activeSchemeName ? `当前方案：${state.activeSchemeName}` : '触发键与方案管理' },
-  editor: { title: '宏工作台', context: () => state.selectedMacro || '未选择宏文件 · 可直接拖拽积木块编排' },
-  automation: { title: '节点自动化', context: () => '可视化流程画布与 AI 搭建' },
-  overlay: { title: '键鼠浮层', context: () => '屏幕上的键鼠状态显示 · 直播 / 录屏用' },
-  params: { title: '全局设置', context: () => '界面外观、执行引擎与录制参数' },
-  console: { title: '系统控制台', context: () => '实时运行状态与诊断输出' },
+  launch: { title: () => tr('游戏启动'), context: () => tr('客户端状态与宏联动启动') },
+  plugins: { title: () => tr('插件与注入'), context: () => tr('Plugins 目录、INI 参数与配置预设') },
+  game_settings: { title: () => tr('游戏与切服'), context: () => tr('安装路径、启动参数与国/B/国际服切换') },
+  macro: {
+    title: () => tr('绑定与方案'),
+    context: () => state.activeSchemeName
+      ? tr('当前方案：{name}', { name: state.activeSchemeName })
+      : tr('触发键与方案管理'),
+  },
+  editor: {
+    title: () => tr('宏工作台'),
+    context: () => state.selectedMacro || tr('未选择宏文件 · 可直接拖拽积木块编排'),
+  },
+  automation: { title: () => tr('节点自动化'), context: () => tr('可视化流程画布与 AI 搭建') },
+  overlay: { title: () => tr('键鼠浮层'), context: () => tr('屏幕上的键鼠状态显示 · 直播 / 录屏用') },
+  lyre: { title: () => tr('原神弹琴'), context: () => tr('曲库、21 键可视化与自动演奏') },
+  params: { title: () => tr('全局设置'), context: () => tr('界面外观、执行引擎与录制参数') },
+  console: { title: () => tr('系统控制台'), context: () => tr('实时运行状态与诊断输出') },
 };
 
 export function syncTopbarHeader() {
   const meta = TAB_META[state.currentTab] || TAB_META.macro;
   const titleEl = q('#topbarTitle');
   const ctxEl = q('#topbarContext');
-  if (titleEl) titleEl.textContent = meta.title;
+  if (titleEl) titleEl.textContent = typeof meta.title === 'function' ? meta.title() : meta.title;
   if (ctxEl) ctxEl.textContent = typeof meta.context === 'function' ? meta.context() : meta.context;
 }
 
@@ -73,23 +89,33 @@ export async function switchTab(tabName) {
   });
   syncTopbarHeader();
 
+  if (tabName === 'launch' || tabName === 'plugins' || tabName === 'game_settings') {
+    await refreshLauncherOverview().catch((err) =>
+      showToast(tr('加载启动器配置失败：{err}', { err: err.message })),
+    );
+  }
   if (tabName === 'params') {
     await Promise.all([loadFontSettings(), renderGlobalParams()]);
   }
   if (tabName === 'overlay') {
     await refreshOverlaySettings().catch((err) =>
-      showToast(`加载浮层设置失败：${err.message}`),
+      showToast(tr('加载浮层设置失败：{err}', { err: err.message })),
+    );
+  }
+  if (tabName === 'lyre') {
+    await refreshLyre().catch((err) =>
+      showToast(tr('加载曲库失败：{err}', { err: err.message })),
     );
   }
   if (tabName === 'macro') {
-    await refreshSchemes().catch((err) => showToast(`加载方案失败：${err.message}`));
-    await refreshMacros().catch((err) => showToast(`加载宏列表失败：${err.message}`));
+    await refreshSchemes().catch((err) => showToast(tr('加载方案失败：{err}', { err: err.message })));
+    await refreshMacros().catch((err) => showToast(tr('加载宏列表失败：{err}', { err: err.message })));
     await refreshBindings().catch(() => {});
     await refreshMacroRuntimeProfile().catch(() => {});
     syncTopbarHeader();
   }
   if (tabName === 'editor') {
-    await refreshMacros().catch((err) => showToast(`加载宏列表失败：${err.message}`));
+    await refreshMacros().catch((err) => showToast(tr('加载宏列表失败：{err}', { err: err.message })));
     await refreshRecordControls();
     renderRecordMacroBrowser();
     syncTopbarHeader();
@@ -158,32 +184,46 @@ async function bootstrap() {
   if (state.bootstrapDone) return;
   state.bootstrapDone = true;
 
+  await initI18n();
+  onLanguageChange(() => {
+    syncTopbarHeader();
+  });
+
   bindSidebarCollapse();
   bindTabs();
   bindAutomationFullscreenBridge();
+  bindLanguageSettings({
+    onAfterLanguageChange: () => loadFontSettings({ force: true }),
+  });
   bindFontSettings();
   bindParamsActions();
   bindMacroActions();
   bindSchemeActions();
   bindEditorActions();
+  bindCryoDetection();
   bindRecorderActions();
   bindConsoleActions();
   bindOverlayActions();
+  bindLyreActions();
+  bindLauncherActions();
 
   try {
-    const { ACTION_FORM_DEFAULTS } = await import('./modules/core/constants.js');
+    const { getLocalizedActionFormDefaults } = await import('./modules/core/constants.js');
     const type = q('#actionType')?.value || 'kd';
-    const defaults = ACTION_FORM_DEFAULTS[type] || ACTION_FORM_DEFAULTS.wait;
+    const defaults = getLocalizedActionFormDefaults(type);
     const arg1 = q('#actionArg1');
     const arg2 = q('#actionArg2');
     if (arg1 && !arg1.value.trim()) arg1.value = defaults.arg1;
     if (arg2 && !arg2.value.trim()) arg2.value = defaults.arg2;
   } catch (e) { console.error('动作表单初始化失败：', e); }
 
-  await waitForApi();
+  const hasApi = await waitForApi();
+  if (hasApi) {
+    await syncLanguageToBackend();
+  }
 
   try {
-    await switchTab('macro');
+    await switchTab('launch');
   } catch (e) { console.error('切换标签页失败：', e); }
 
   await Promise.all([refreshSnapshot(), refreshListenerButtonState()]);
@@ -195,6 +235,7 @@ window.addEventListener('pywebviewready', () => {
 });
 
 window.addEventListener('DOMContentLoaded', () => {
+  void initI18n().then(() => syncTopbarHeader());
   setTimeout(() => {
     if (window.pywebview && window.pywebview.api) {
       if (!state.bootstrapDone) {
@@ -202,7 +243,8 @@ window.addEventListener('DOMContentLoaded', () => {
       }
       return;
     }
-    showToast('当前不在桌面宿主环境，界面仅做静态预览');
+    bindLanguageSettings();
+    showToast(tr('当前不在桌面宿主环境，界面仅做静态预览'));
   }, 800);
 });
 

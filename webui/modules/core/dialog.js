@@ -1,5 +1,7 @@
 // 统一应用内模态对话框（替代丑陋的原生 window.prompt / window.confirm）
 
+import { tr } from './i18n.js';
+
 let activeClose = null;
 
 function createButton(text, className, onClick) {
@@ -13,6 +15,10 @@ function createButton(text, className, onClick) {
 
 function mountShell({ title, description, confirmText = '确定', cancelText = '取消', danger = false, onCancel }) {
   if (activeClose) activeClose();
+  const titleText = tr(title);
+  const descText = description ? tr(description) : '';
+  const confirmLabel = tr(confirmText);
+  const cancelLabel = cancelText ? tr(cancelText) : '';
 
   const backdrop = document.createElement('div');
   backdrop.className = 'sd-backdrop';
@@ -21,18 +27,18 @@ function mountShell({ title, description, confirmText = '确定', cancelText = '
   panel.className = 'sd-panel';
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-modal', 'true');
-  panel.setAttribute('aria-label', title);
+  panel.setAttribute('aria-label', titleText);
 
   const head = document.createElement('div');
   head.className = 'sd-head';
   const heading = document.createElement('h3');
-  heading.textContent = title;
+  heading.textContent = titleText;
   head.appendChild(heading);
 
-  if (description) {
+  if (descText) {
     const desc = document.createElement('p');
     desc.className = 'sd-desc';
-    desc.textContent = description;
+    desc.textContent = descText;
     head.appendChild(desc);
   }
 
@@ -52,9 +58,9 @@ function mountShell({ title, description, confirmText = '确定', cancelText = '
     if (result === null && onCancel) onCancel();
   };
 
-  const cancelBtn = createButton(cancelText, 'sd-btn', () => close(null));
+  const cancelBtn = createButton(cancelLabel, 'sd-btn', () => close(null));
   const confirmBtn = createButton(
-    confirmText,
+    confirmLabel,
     `sd-btn ${danger ? 'sd-btn-danger' : 'sd-btn-primary'}`,
   );
   foot.append(cancelBtn, confirmBtn);
@@ -110,7 +116,7 @@ export function openPromptDialog(options = {}) {
     if (label) {
       const lbl = document.createElement('span');
       lbl.className = 'sd-field-label';
-      lbl.textContent = label;
+      lbl.textContent = tr(label);
       field.appendChild(lbl);
     }
 
@@ -118,7 +124,7 @@ export function openPromptDialog(options = {}) {
     input.type = 'text';
     input.className = 'sd-input';
     input.value = String(value ?? '');
-    input.placeholder = placeholder;
+    input.placeholder = placeholder ? tr(placeholder) : '';
     input.autocomplete = 'off';
     input.spellcheck = false;
     field.appendChild(input);
@@ -126,7 +132,7 @@ export function openPromptDialog(options = {}) {
     if (hint) {
       const hintEl = document.createElement('small');
       hintEl.className = 'sd-field-hint';
-      hintEl.textContent = hint;
+      hintEl.textContent = tr(hint);
       field.appendChild(hintEl);
     }
 
@@ -139,7 +145,7 @@ export function openPromptDialog(options = {}) {
     const submit = () => {
       const val = input.value.trim();
       if (!allowEmpty && !val) {
-        warn.textContent = '内容不能为空';
+        warn.textContent = tr('内容不能为空');
         warn.hidden = false;
         input.focus();
         return;
@@ -147,7 +153,7 @@ export function openPromptDialog(options = {}) {
       if (typeof validate === 'function') {
         const msg = validate(val);
         if (msg) {
-          warn.textContent = msg;
+          warn.textContent = tr(msg);
           warn.hidden = false;
           input.focus();
           return;
@@ -208,6 +214,47 @@ export function openConfirmDialog(options = {}) {
     ui.confirmBtn.addEventListener('click', () => {
       ui.close('ok');
       resolve(true);
+    });
+
+    requestAnimationFrame(() => {
+      ui.confirmBtn.focus();
+    });
+  });
+}
+
+/**
+ * 信息/详情弹窗。支持自定义内容体，提供单个关闭按钮。
+ */
+export function openCustomDialog(options = {}) {
+  const {
+    title = '详情',
+    description = '',
+    wide = false,
+    closeText = '关闭',
+    renderBody = null,
+  } = options;
+
+  return new Promise((resolve) => {
+    const ui = mountShell({
+      title,
+      description,
+      confirmText: closeText,
+      cancelText: '',
+      onCancel: () => resolve(),
+    });
+    ui.cancelBtn.remove();
+    if (wide) ui.panel.classList.add('sd-panel-lg');
+
+    if (typeof renderBody === 'function') {
+      renderBody(ui.body, () => {
+        ui.close('ok');
+        resolve();
+      });
+    }
+
+    ui.confirmBtn.addEventListener('click', () => {
+      ui.close('ok');
+      resolve();
     });
 
     requestAnimationFrame(() => {

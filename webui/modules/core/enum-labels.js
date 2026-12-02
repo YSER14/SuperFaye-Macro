@@ -1,3 +1,5 @@
+import { tEnumLabel, tr } from './i18n.js';
+
 // 枚举中文显示层
 // ---------------------------------------------------------------------------
 // 约定：宏文件、自动化脚本、webui_param_config.json 里存的**永远是英文原值**，
@@ -143,6 +145,7 @@ export const ENUM_LABELS = {
 
 // 值相同但语境不同的特例：节点类型 / 参数键 → 覆盖标签
 export const ENUM_LABEL_OVERRIDES = {
+  'plugin/launcher_plugin.operation': { read: '读取状态或参数', write: '写入显示参数', hotkey: '触发插件快捷键' },
   'action/key_action.action': { type: '键入' },
   'variable/set.temp_type': { number: '数值', string: '字符串', boolean: '布尔' },
 };
@@ -159,12 +162,16 @@ export const EMPTY_OPTION_LABEL = '（不设置）';
 export function enumLabel(value, context) {
   if (value === null || value === undefined) return '';
   const raw = String(value);
-  if (raw === '') return EMPTY_OPTION_LABEL;
+  if (raw === '') return tr(EMPTY_OPTION_LABEL);
+  let zhDefault = raw;
   if (context && ENUM_LABEL_OVERRIDES[context]) {
     const override = ENUM_LABEL_OVERRIDES[context][raw];
-    if (override) return override;
+    if (override) zhDefault = override;
   }
-  return Object.prototype.hasOwnProperty.call(ENUM_LABELS, raw) ? ENUM_LABELS[raw] : raw;
+  if (zhDefault === raw && Object.prototype.hasOwnProperty.call(ENUM_LABELS, raw)) {
+    zhDefault = ENUM_LABELS[raw];
+  }
+  return tEnumLabel(raw, context, zhDefault);
 }
 
 /**

@@ -857,6 +857,13 @@ impl WorkspaceTools {
         .await
     }
 
+    pub async fn launcher_plugins(&self) -> Value {
+        let paths = self.paths.clone();
+        self.perform("读取启动器插件目录", "插件与注入", false, false, false, false, None, move || {
+            crate::launcher::workflow_plugin_catalog_from_disk(&paths).map(|plugins| json!({ "plugins": plugins }))
+        }).await
+    }
+
     pub async fn macro_groups(&self, name: &str) -> Value {
         let group_lib = Arc::clone(&self.group_lib);
         let group_lib_path = self.paths.group_lib_path.clone();

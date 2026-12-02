@@ -12,6 +12,8 @@
 *.sys
 *.msi
 *.lnk
+# Third-party runtime drops & plugins
+Plugins/
 Interception/
 
 # User macros, scripts, image templates, outputs & logs
@@ -39,9 +41,17 @@ webui_*.json
 # Release staging / archives
 dist/
 SuperFaye-Macro*.zip
+SuperFaye-Launcher*.zip
 
 # Editor / OS temp artifacts
 *.tmp
 *.bak
 .DS_Store
 Thumbs.db
+
+# Local release inputs and generated caches
+/shika_*/
+/songs/
+/songs_src/
+__pycache__/
+*.pyc

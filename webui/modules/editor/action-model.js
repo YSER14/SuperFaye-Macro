@@ -5,6 +5,71 @@ export function parseNumber(text, fallback = 0) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+export const FPS_TARGET_LABELS = {
+  plugin: '插件',
+  logic: '逻辑',
+  both: '双端',
+};
+
+export function parseFpsSettingInput(raw) {
+  if (raw === false || raw === 0) return 'off';
+  if (raw === true || raw == null) return null;
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || Math.floor(raw) !== raw || raw < 1 || raw > 10000) return null;
+    return raw;
+  }
+  const trimmed = String(raw).trim();
+  const lower = trimmed.toLowerCase();
+  if (['restore', 'back', 'revert', 'reset', '切回', '还原', '恢复'].includes(lower)) return 'restore';
+  if (['off', 'false', 'disable', 'disabled', '0', '关', '关闭'].includes(lower)) return 'off';
+  if (/^\d+$/.test(trimmed)) {
+    const n = Number.parseInt(trimmed, 10);
+    if (n >= 1 && n <= 10000) return n;
+  }
+  return null;
+}
+
+export function parseFpsTargetInput(raw, fallback = 'plugin') {
+  if (raw == null) return fallback;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return fallback;
+  const lower = trimmed.toLowerCase();
+  if (['plugin', 'unlock', 'unlocker', '插件'].includes(lower)) return 'plugin';
+  if (['logic', 'logicframe', 'logic_frame', 'logicalfps', '逻辑'].includes(lower)) return 'logic';
+  if (['both', 'all', 'plugin+logic', '全部', '双端'].includes(lower)) return 'both';
+  return null;
+}
+
+export function normalizeFpsArgs(rawSetting, rawTarget) {
+  const setting = parseFpsSettingInput(rawSetting) ?? 131;
+  const fallbackTarget = setting === 'restore' ? 'both' : 'plugin';
+  let target = parseFpsTargetInput(rawTarget, fallbackTarget) ?? fallbackTarget;
+  if (target === 'logic' && setting === 'off') target = 'plugin';
+  return [setting, target];
+}
+
+export function parseOutboundSettingInput(raw) {
+  if (raw === false) return 'restore';
+  if (raw === true || raw == null) return null;
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw)) return null;
+    const ms = Math.round(raw);
+    return ms >= 100 && ms <= 60000 ? ms : null;
+  }
+  const trimmed = String(raw).trim();
+  const lower = trimmed.toLowerCase();
+  if (['restore', 'off', 'stop', 'cancel', 'false', '恢复', '取消', '结束'].includes(lower)) return 'restore';
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const ms = Math.round(Number(trimmed));
+    if (Number.isFinite(ms) && ms >= 100 && ms <= 60000) return ms;
+  }
+  return null;
+}
+
+export function normalizeOutboundArg(rawSetting) {
+  return parseOutboundSettingInput(rawSetting) ?? 1100;
+}
+
 export function parseLoopCount(value) {
   if (value == null || (typeof value === 'string' && !value.trim())) return 1;
   return Math.max(0, Math.round(parseNumber(value, 1)));
@@ -152,6 +217,14 @@ export function normalizeAction(action) {
     return ['wait', Math.max(0, parseNumber(action[1], 50))];
   }
 
+  if (cmd === 'fps') {
+    return ['fps', ...normalizeFpsArgs(action[1], action[2])];
+  }
+
+  if (cmd === 'outbound') {
+    return ['outbound', normalizeOutboundArg(action[1])];
+  }
+
   if (cmd === 'import') {
     return ['import', String(action[1] ?? '').trim()];
   }
@@ -185,6 +258,20 @@ export function formatActionLabel(action, expanded) {
   if (cmd === 'view') {
     const vec = Array.isArray(action[1]) ? action[1] : [0, 0];
     return `视角 [${parseNumber(vec[0], 0)}, ${parseNumber(vec[1], 0)}] ${Math.max(1, parseNumber(action[2], 50))}ms`;
+  }
+  if (cmd === 'fps') {
+    const [setting, target] = normalizeFpsArgs(action[1], action[2]);
+    const targetLabel = FPS_TARGET_LABELS[target] || target;
+    const actionText = setting === 'restore'
+      ? '切回原帧率'
+      : setting === 'off'
+        ? '关闭解帧'
+        : `${setting} FPS`;
+    return `切帧（${targetLabel}）→ ${actionText}`;
+  }
+  if (cmd === 'outbound') {
+    const setting = normalizeOutboundArg(action[1]);
+    return setting === 'restore' ? '出站网络 → 恢复连接' : `阻断游戏出站 ${setting}ms`;
   }
   if (cmd === 'import') {
     return `调用 ${String(action[1] ?? '').trim() || '（空路径）'}`;

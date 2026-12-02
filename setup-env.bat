@@ -8,7 +8,7 @@ if /i "%~1"=="--check" set "CHECK_ONLY=1"
 
 call :refresh_path
 
-echo [环境检查] 正在检查 SuperFaye-Macro 运行与编译环境...
+echo [环境检查] 正在检查 SuperFaye Launcher 运行与编译环境...
 echo.
 
 call :detect_webview2

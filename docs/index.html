@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SuperFaye Launcher 文档中心</title>
+  <link rel="stylesheet" href="viewer.css" />
+</head>
+<body>
+  <div class="doc-shell" id="docShell">
+    <header class="doc-topbar">
+      <div class="doc-topbar-left">
+        <button id="btnMobileNav" class="doc-icon-btn doc-mobile-only" type="button" title="展开/收起目录" aria-label="展开/收起目录">☰</button>
+        <a class="doc-brand" href="#guide/quick-start" id="docBrandLink">
+          <span class="doc-brand-mark" aria-hidden="true">SF</span>
+          <span class="doc-brand-text">
+            <strong>SuperFaye Launcher</strong>
+            <small id="docVersionBadge">文档中心</small>
+          </span>
+        </a>
+      </div>
+
+      <div class="doc-search-wrap">
+        <input id="docSearchInput" class="doc-search-input" type="search" placeholder="搜索文档、节点、参数或快捷键… (Ctrl+K)" autocomplete="off" aria-label="搜索文档" />
+        <kbd class="doc-kbd">Ctrl+K</kbd>
+        <div id="docSearchResults" class="doc-search-popover" hidden role="listbox" aria-label="搜索结果"></div>
+      </div>
+
+      <div class="doc-topbar-right">
+        <div class="doc-theme-swatches" role="group" aria-label="主题切换">
+          <button class="doc-sw" data-theme-set="black" type="button" title="纯黑主题" aria-pressed="false"></button>
+          <button class="doc-sw" data-theme-set="snow" type="button" title="简约主题" aria-pressed="false"></button>
+          <button class="doc-sw" data-theme-set="cream" type="button" title="纸质主题" aria-pressed="true"></button>
+        </div>
+      </div>
+    </header>
+
+    <div class="doc-layout">
+      <aside class="doc-sidebar" id="docSidebar" aria-label="文档目录"></aside>
+
+      <main class="doc-main" id="docMain">
+        <article class="doc-article" id="docArticle">
+          <div class="doc-article-head">
+            <div class="doc-breadcrumb" id="docBreadcrumb"></div>
+            <h1 class="doc-page-title" id="docPageTitle">正在加载文档…</h1>
+            <p class="doc-page-summary" id="docPageSummary"></p>
+            <div class="doc-meta-chips" id="docMetaChips"></div>
+          </div>
+          <div class="doc-content" id="docContent"></div>
+          <nav class="doc-pager" id="docPager" aria-label="上下篇导航"></nav>
+        </article>
+      </main>
+
+      <aside class="doc-toc" id="docToc" aria-label="本页目录">
+        <div class="doc-toc-inner">
+          <div class="doc-toc-title">本页目录</div>
+          <ul class="doc-toc-list" id="docTocList"></ul>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script defer src="docs-bundle.js"></script>
+  <script defer src="viewer.js"></script>
+</body>
+</html>

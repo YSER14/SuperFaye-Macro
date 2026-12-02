@@ -2282,6 +2282,82 @@
     "handler": "_handle_monitor_node"
   },
   {
+    "type": "plugin/launcher_plugin",
+    "category": "plugin",
+    "display_name": "调用启动器插件",
+    "color": "#a855f7",
+    "inputs": [
+      {
+        "name": "in",
+        "type": "flow"
+      },
+      {
+        "name": "value",
+        "type": "any"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "next",
+        "type": "flow"
+      },
+      {
+        "name": "failed",
+        "type": "flow"
+      },
+      {
+        "name": "result",
+        "type": "data_bool"
+      },
+      {
+        "name": "enabled",
+        "type": "data_bool"
+      },
+      {
+        "name": "value",
+        "type": "any"
+      },
+      {
+        "name": "error",
+        "type": "data_string"
+      }
+    ],
+    "params_schema": {
+      "operation": {
+        "type": "string",
+        "enum": [
+          "read",
+          "write",
+          "hotkey"
+        ],
+        "default": "read",
+        "description": "插件操作"
+      },
+      "plugin_id": {
+        "type": "string",
+        "format": "launcher_plugin",
+        "default": "",
+        "label": "启动器插件",
+        "description": "启动器插件（填写目录查询返回的 ID）"
+      },
+      "field": {
+        "type": "string",
+        "format": "launcher_plugin_field",
+        "default": "",
+        "label": "配置项",
+        "description": "插件配置项 ID（读取时留空返回状态）"
+      },
+      "value": {
+        "type": "string",
+        "default": "",
+        "description": "写入值（可接数据线）",
+        "varRef": true,
+        "showWhen": "operation=write"
+      }
+    },
+    "handler": "_handle_launcher_plugin"
+  },
+  {
     "type": "flow/start",
     "category": "flow",
     "display_name": "开始",

@@ -63,6 +63,8 @@
                 case 'loop': return '🔁 循环 ×' + (action[1] || 0);
                 case 'move_to': return '➡ 移动 (' + (action[1] || 0) + ',' + (action[2] || 0) + ')';
                 case 'scroll': return '📜 滚轮 ' + (action[1] || 120);
+                case 'fps': return '🎞 切帧 ' + (action[1] === 'restore' ? '切回原帧率' : action[1] === 'off' ? '关闭解帧' : (action[1] || 131) + ' FPS') + ' (' + (action[2] || (action[1] === 'restore' ? 'both' : 'plugin')) + ')';
+                case 'outbound': return '🛡 网络 ' + (action[1] === 'restore' ? '恢复出站' : '阻断出站 ' + (action[1] || 1100) + 'ms');
                 default: return cmd;
             }
         },

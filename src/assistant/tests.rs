@@ -166,10 +166,31 @@ fn macro_disallows_multiline_notes_and_unknown_keys() {
         json!([["kd", "invented", 5]]),
         json!([["import", "宏/../config.json"]]),
         json!([["loop", 1.5, [["wait", 10]]]]),
+        json!([["fps", "off", "logic"]]),
+        json!([["fps", 0, "logic"]]),
+        json!([["fps", 99999, "plugin"]]),
+        json!([["fps", 120, "bad_target"]]),
+        json!([["outbound", 50]]),
+        json!([["outbound", 70_000]]),
+        json!([["outbound", "invalid"]]),
     ];
     for rows in invalid_cases {
         assert!(validate_macro(&rows, false).is_err(), "expected err for {rows}");
     }
+    let valid = validate_macro(
+        &json!([
+            ["fps", 131, "plugin"],
+            ["wait", 50],
+            ["outbound", 1100],
+            ["fps", 220, "logic"],
+            ["outbound", "restore"],
+            ["fps", "restore", "both"],
+            ["fps", "off", "plugin"]
+        ]),
+        false,
+    )
+    .unwrap();
+    assert_eq!(valid["stats"], json!({"actions": 7, "duration_ms": 50}));
 }
 
 #[test]

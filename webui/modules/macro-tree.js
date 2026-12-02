@@ -46,6 +46,7 @@ function buildRows(tree, depth, collapsedSet, rows) {
       kind: 'file',
       name: String(file.name || ''),
       path: String(file.path || ''),
+      absPath: String(file.abs_path || ''),
       depth,
     });
   });
@@ -137,7 +138,9 @@ export function renderMacroTreeList({
     const name = document.createElement('span');
     name.className = 'macro-tree-name';
     name.textContent = row.name || row.path;
-    name.title = row.path;
+    const tooltip = row.absPath ? `${row.path}\n${row.absPath}` : row.path;
+    name.title = tooltip;
+    li.title = tooltip;
     content.appendChild(name);
 
     li.classList.toggle('active', row.path === selectedPath);
@@ -152,10 +155,10 @@ export function renderMacroTreeList({
 
     li.addEventListener('click', () => {
       if (typeof onSelect === 'function') {
-        onSelect(row.path);
+        onSelect(row.path, row.absPath);
       }
       if (typeof onFill === 'function') {
-        onFill(row.path);
+        onFill(row.path, row.absPath);
       }
     });
 

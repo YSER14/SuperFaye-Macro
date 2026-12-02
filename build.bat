@@ -27,8 +27,8 @@ if "%MISSING_TOOL%"=="1" (
     exit /b 1
 )
 
-echo [构建] 正在编译 SuperFaye Macro Release 版本...
-cargo build --release
+echo [构建] 正在编译 SuperFaye Launcher Release 版本...
+cargo build --locked --release
 if errorlevel 1 (
     echo [错误] 编译失败。
     exit /b 1
@@ -38,8 +38,8 @@ powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ^
   "$ErrorActionPreference = 'Stop';" ^
   "$t = ((cargo metadata --no-deps --format-version 1) -join '' | ConvertFrom-Json).target_directory;" ^
   "$rel = Join-Path $t 'release';" ^
-  "$exeSrc = Join-Path $rel 'superfaye-macro.exe';" ^
-  "$exeDst = '.\superfaye-macro.exe';" ^
+  "$exeSrc = Join-Path $rel 'superfaye-launcher.exe';" ^
+  "$exeDst = '.\superfaye-launcher.exe';" ^
   "Copy-Item -LiteralPath $exeSrc -Destination $exeDst -Force;" ^
   "$loader = Join-Path $rel 'WebView2Loader.dll';" ^
   "if (-not (Test-Path -LiteralPath $loader)) {" ^
@@ -57,4 +57,4 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [完成] 已输出 superfaye-macro.exe 与 WebView2Loader.dll
+echo [完成] 已输出 superfaye-launcher.exe 与 WebView2Loader.dll

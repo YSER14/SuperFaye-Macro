@@ -129,6 +129,7 @@ const BRIDGE_INIT_SCRIPT: &str = r#"
 #[derive(Debug)]
 pub enum UserEvent {
     EvalJs(String),
+    LauncherPostAction(String),
     AutostartListeners,
     /// Settings or geometry changed: re-apply the native window and page config.
     OverlaySync,
@@ -155,7 +156,7 @@ struct IpcResponseRef<'a> {
 pub fn init_windows_process_ui() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let _ = SetCurrentProcessExplicitAppUserModelID(w!("SuperFaye.Macro"));
+        let _ = SetCurrentProcessExplicitAppUserModelID(w!("SuperFaye.Launcher"));
     }
 }
 
@@ -177,13 +178,13 @@ fn icon_cache_dir(appdata_dir: &Path) -> PathBuf {
     if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
         let trimmed = local_appdata.trim();
         if !trimmed.is_empty() {
-            return PathBuf::from(trimmed).join("MacroDriver-Rust");
+            return PathBuf::from(trimmed).join("SuperFaye-Launcher");
         }
     }
     appdata_dir.join("local-icons")
 }
 
-/// Sync `webui/assets/icon.ico` to pure-ASCII `%LOCALAPPDATA%\MacroDriver-Rust\icon.ico`
+/// Sync `webui/assets/icon.ico` to pure-ASCII `%LOCALAPPDATA%\SuperFaye-Launcher\icon.ico`
 /// so Windows Desktop shortcuts and native `LoadImageW` never break on non-ASCII paths.
 fn sync_shortcut_icon(webui_dir: &Path, cache_dir: &Path) -> PathBuf {
     let src = webui_dir.join("assets").join("icon.ico");
@@ -491,6 +492,13 @@ fn make_ipc_handler(
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 st.dispatch(&call.method, call.args)
             }));
+            let action = result.as_ref().ok().and_then(|val| {
+                (call.method == "launcher_launch_game" && val["ok"] == true)
+                    .then(|| val["post_launch"].as_str())
+                    .flatten()
+                    .filter(|action| matches!(*action, "minimize" | "exit"))
+                    .map(str::to_owned)
+            });
             let script = match result {
                 Ok(val) => build_resolve_script(call.id, true, &val),
                 Err(_) => build_resolve_script(
@@ -504,6 +512,8 @@ fn make_ipc_handler(
                     "[Bridge] send_event 失败: 事件循环已关闭 ({})",
                     call.method
                 ));
+            } else if let Some(action) = action {
+                let _ = px.send_event(UserEvent::LauncherPostAction(action));
             }
         });
     }
@@ -570,6 +580,25 @@ fn spawn_overlay_pump(runtime: Arc<OverlayRuntime>, proxy: EventLoopProxy<UserEv
     });
 }
 
+/// Hide the WebView2 surface while the main window is minimized and trim the
+/// working set, then restore it — FufuLauncher's "release while hidden" idea.
+fn sync_main_window_state(
+    window: &Window,
+    webview: &wry::WebView,
+    minimized: &mut bool,
+    state: &AppState,
+) {
+    let now_minimized = window.is_minimized();
+    if now_minimized == *minimized {
+        return;
+    }
+    *minimized = now_minimized;
+    let _ = webview.set_visible(!now_minimized);
+    if now_minimized {
+        let _ = state.launcher.performance_action("trim");
+    }
+}
+
 /// The overlay window plus its webview.
 ///
 /// `webview` is declared first so it is dropped before the window it renders into.
@@ -630,7 +659,7 @@ pub fn run_desktop_app(state: Arc<AppState>) -> Result<(), String> {
     let index_html = state.paths.webui_dir.join("index.html");
     if !index_html.is_file() {
         return Err(format!(
-            "找不到前端界面文件 {}。\n\n请确认 webui 目录与 superfaye-macro.exe 位于同一目录，或从 GitHub Releases 下载完整便携包。",
+            "找不到前端界面文件 {}。\n\n请确认 webui 目录与 superfaye-launcher.exe 位于同一目录，或从 Releases 下载完整便携包。",
             index_html.display()
         ));
     }
@@ -641,7 +670,7 @@ pub fn run_desktop_app(state: Arc<AppState>) -> Result<(), String> {
     let icons = resolve_runtime_icons(&state.paths.webui_dir, &state.paths.appdata_dir);
     let icon = load_window_icon(&icons);
     let mut win_builder = WindowBuilder::new()
-        .with_title("SuperFaye Macro")
+        .with_title("SuperFaye Launcher")
         .with_inner_size(LogicalSize::new(1200.0, 900.0))
         .with_min_inner_size(LogicalSize::new(800.0, 600.0));
     if let Some(ic) = icon {
@@ -651,6 +680,8 @@ pub fn run_desktop_app(state: Arc<AppState>) -> Result<(), String> {
         .build(&event_loop)
         .map_err(|e| format!("创建窗口失败: {e}"))?;
     apply_win32_window_icon(&window, &icons.ico_path);
+    state.launcher.set_main_window(window.hwnd() as isize);
+    state.launcher.set_ui_proxy(proxy.clone());
 
     let mut web_context = WebContext::new(Some(state.paths.webview_data_dir.clone()));
     let webui_dir = state.paths.webui_dir.clone();
@@ -720,6 +751,7 @@ pub fn run_desktop_app(state: Arc<AppState>) -> Result<(), String> {
     spawn_overlay_pump(Arc::clone(&state.overlay), proxy.clone());
 
     let overlay_state = Arc::clone(&state);
+    let mut main_minimized = false;
     event_loop.run(move |event, event_loop_target, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
@@ -732,6 +764,22 @@ pub fn run_desktop_app(state: Arc<AppState>) -> Result<(), String> {
             Event::UserEvent(UserEvent::AutostartListeners) => {
                 let st = Arc::clone(&state);
                 std::thread::spawn(move || st.autostart_listeners());
+            }
+            Event::UserEvent(UserEvent::LauncherPostAction(action)) => {
+                if action == "minimize" {
+                    window.set_minimized(true);
+                } else {
+                    let _ = eval_script_with_retry(
+                        &webview,
+                        "try{window.__rustBridgeRejectAll&&window.__rustBridgeRejectAll('窗口正在关闭')}catch(_e){}",
+                    );
+                    state.overlay.cancel_drag();
+                    state.shutdown();
+                    if let Some(rt) = ipc_runtime.take() {
+                        rt.shutdown_timeout(Duration::from_millis(800));
+                    }
+                    *control_flow = ControlFlow::Exit;
+                }
             }
             Event::UserEvent(UserEvent::OverlaySync) => {
                 let want = overlay_state.overlay.settings();
@@ -774,6 +822,20 @@ pub fn run_desktop_app(state: Arc<AppState>) -> Result<(), String> {
                 ..
             } if Some(window_id) == overlay_id => {
                 overlay_state.overlay.notify();
+            }
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Resized(_),
+                ..
+            } if Some(window_id) != overlay_id => {
+                sync_main_window_state(&window, &webview, &mut main_minimized, &state);
+            }
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Focused(_),
+                ..
+            } if Some(window_id) != overlay_id => {
+                sync_main_window_state(&window, &webview, &mut main_minimized, &state);
             }
             Event::WindowEvent {
                 window_id,

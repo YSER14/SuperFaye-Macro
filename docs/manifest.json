@@ -1,0 +1,445 @@
+{
+  "title": "SuperFaye Launcher 文档中心",
+  "version": "2.0.0",
+  "defaultDoc": "guide/quick-start",
+  "tabDefaultDoc": {
+    "launch": "guide/launcher-plugins",
+    "plugins": "guide/launcher-plugins",
+    "game_settings": "guide/launcher-plugins",
+    "macro": "guide/macro-workbench",
+    "editor": "guide/macro-workbench",
+    "automation": "guide/automation-editor",
+    "overlay": "guide/key-overlay",
+    "params": "reference/params",
+    "console": "guide/troubleshooting",
+    "docs": "guide/quick-start",
+    "lyre": "guide/lyre"
+  },
+  "sections": [
+    {
+      "id": "guide",
+      "title": "使用指南",
+      "description": "安装启动、游戏切服与插件注入、宏录制编排、节点自动化、键鼠浮层与 AI 助手教程",
+      "items": [
+        {
+          "id": "guide/quick-start",
+          "file": "guide/quick-start.md",
+          "title": "快速开始",
+          "summary": "开箱即用安装、源码编译工具链、环境脚本与三分钟运行第一条宏。",
+          "keywords": [
+            "安装",
+            "快速开始",
+            "start.bat",
+            "setup-env",
+            "build.bat",
+            "WebView2",
+            "主题"
+          ],
+          "relatedTabs": [
+            {
+              "tab": "launch",
+              "label": "游戏启动主页"
+            },
+            {
+              "tab": "macro",
+              "label": "绑定与方案"
+            }
+          ]
+        },
+        {
+          "id": "guide/launcher-plugins",
+          "file": "guide/launcher-plugins.md",
+          "title": "启动器、插件与切服",
+          "summary": "挂起启动与 DLL 注入、插件 INI 参数与预设、国/B/国际服无损切换、逻辑帧率与出站阻断。",
+          "keywords": [
+            "启动器",
+            "插件",
+            "DLL注入",
+            "切服",
+            "Sophon",
+            "HoYoPlay",
+            "LogicFrame",
+            "出站阻断",
+            "性能模式",
+            "收藏插件"
+          ],
+          "relatedTabs": [
+            {
+              "tab": "launch",
+              "label": "游戏启动"
+            },
+            {
+              "tab": "plugins",
+              "label": "插件与注入"
+            },
+            {
+              "tab": "game_settings",
+              "label": "游戏与切服"
+            }
+          ]
+        },
+        {
+          "id": "guide/macro-workbench",
+          "file": "guide/macro-workbench.md",
+          "title": "宏录制、编排与触发方案",
+          "summary": "多套方案管理、7 种触发模式、按键嗅探、3D 双轨录制、轨迹化简预设与动作组库。",
+          "keywords": [
+            "宏",
+            "录制",
+            "触发模式",
+            "方案",
+            "化简",
+            "RDP",
+            "组库",
+            "3D视角",
+            "防卡键"
+          ],
+          "relatedTabs": [
+            {
+              "tab": "macro",
+              "label": "绑定与方案"
+            },
+            {
+              "tab": "editor",
+              "label": "宏工作台"
+            }
+          ]
+        },
+        {
+          "id": "guide/automation-editor",
+          "file": "guide/automation-editor.md",
+          "title": "节点自动化工作流",
+          "summary": "可视化流程画布、数据连线与变量引用、取色/OCR/模板匹配、启动器插件节点与快捷键。",
+          "keywords": [
+            "自动化",
+            "节点",
+            "画布",
+            "OCR",
+            "找图",
+            "取色",
+            "状态机",
+            "序列检测",
+            "varRef"
+          ],
+          "relatedTabs": [
+            {
+              "tab": "automation",
+              "label": "节点自动化"
+            }
+          ]
+        },
+        {
+          "id": "guide/key-overlay",
+          "file": "guide/key-overlay.md",
+          "title": "键鼠浮层（直播与录屏）",
+          "summary": "透明置顶点击穿透浮层、5 种布局、宏注入异色显示、松手保留与全屏排障。",
+          "keywords": [
+            "浮层",
+            "overlay",
+            "直播",
+            "录屏",
+            "点击穿透",
+            "布局",
+            "UIPI"
+          ],
+          "relatedTabs": [
+            {
+              "tab": "overlay",
+              "label": "键鼠浮层"
+            }
+          ]
+        },
+        {
+          "id": "guide/lyre",
+          "file": "guide/lyre.md",
+          "title": "原神弹琴（MIDI 与简谱）",
+          "summary": "三行二十一键键位、MIDI/简谱导入、内容级去重、BPM/八度/保持参数与 F8/F9/ESC 演奏。",
+          "keywords": [
+            "原神",
+            "弹琴",
+            "MIDI",
+            "简谱",
+            "风物之诗琴",
+            "去重",
+            "F8",
+            "F9"
+          ],
+          "relatedTabs": [
+            {
+              "tab": "lyre",
+              "label": "原神弹琴"
+            }
+          ]
+        },
+        {
+          "id": "guide/ai-assistant",
+          "file": "guide/ai-assistant.md",
+          "title": "AI 多模态草稿助手",
+          "summary": "接入 OpenAI 兼容模型、权限级别、斜杠命令、截图/ZIP 多模态工具与草稿审批。",
+          "keywords": [
+            "AI",
+            "助手",
+            "草稿",
+            "OpenAI",
+            "多模态",
+            "斜杠命令",
+            "SQLite",
+            "Ollama"
+          ],
+          "relatedTabs": [
+            {
+              "tab": "editor",
+              "label": "宏工作台"
+            },
+            {
+              "tab": "automation",
+              "label": "节点自动化"
+            }
+          ]
+        },
+        {
+          "id": "guide/troubleshooting",
+          "file": "guide/troubleshooting.md",
+          "title": "常见问题与故障排查",
+          "summary": "编译工具链、WebView2 初始化、管理员权限 UIPI、Interception 驱动与日志诊断。",
+          "keywords": [
+            "故障",
+            "FAQ",
+            "报错",
+            "管理员",
+            "Interception",
+            "切服恢复",
+            "控制台"
+          ],
+          "relatedTabs": [
+            {
+              "tab": "console",
+              "label": "系统控制台"
+            },
+            {
+              "tab": "params",
+              "label": "全局设置"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reference",
+      "title": "参考手册",
+      "description": "宏语法与多品牌导入格式、自动化节点目录、全局参数清单与键位扫描码映射",
+      "items": [
+        {
+          "id": "reference/macro-syntax",
+          "file": "reference/macro-syntax.md",
+          "title": "宏格式与多品牌导入参考",
+          "summary": "原生 JSON 宏行指令集、XMBC 标签表、雷蛇 Synapse XML 与罗技 Lua/LGS/G HUB 导入规则。",
+          "keywords": [
+            "JSON",
+            "XMBC",
+            "Razer",
+            "雷蛇",
+            "Logitech",
+            "罗技",
+            "Lua",
+            "G HUB",
+            "fps",
+            "view"
+          ],
+          "relatedTabs": [
+            {
+              "tab": "macro",
+              "label": "绑定与方案"
+            },
+            {
+              "tab": "editor",
+              "label": "宏工作台"
+            }
+          ]
+        },
+        {
+          "id": "reference/nodes",
+          "file": "reference/nodes.md",
+          "title": "自动化节点目录（自动同步）",
+          "summary": "由 assets/node_catalog.json 自动同步生成的全部 46 个节点端口与参数规格。",
+          "keywords": [
+            "节点清单",
+            "node_catalog",
+            "端口",
+            "params_schema",
+            "automation"
+          ],
+          "generated": true,
+          "relatedTabs": [
+            {
+              "tab": "automation",
+              "label": "节点自动化"
+            }
+          ]
+        },
+        {
+          "id": "reference/params",
+          "file": "reference/params.md",
+          "title": "全局参数参考（自动同步）",
+          "summary": "由 assets/param_defaults.json 与 metadata_catalog.json 自动生成的全量参数表与推荐值。",
+          "keywords": [
+            "全局参数",
+            "param_defaults",
+            "时间线",
+            "录制",
+            "化简",
+            "Interception"
+          ],
+          "generated": true,
+          "relatedTabs": [
+            {
+              "tab": "params",
+              "label": "全局设置"
+            }
+          ]
+        },
+        {
+          "id": "reference/keys",
+          "file": "reference/keys.md",
+          "title": "键位名称与扫描码（自动同步）",
+          "summary": "由 assets/key_catalog.json 自动生成的标准键名、常用别名与扩展扫描码表。",
+          "keywords": [
+            "键位",
+            "VK_MAP",
+            "KEY_ALIASES",
+            "扫描码",
+            "scan code",
+            "mouse_x1"
+          ],
+          "generated": true,
+          "relatedTabs": [
+            {
+              "tab": "macro",
+              "label": "绑定与方案"
+            },
+            {
+              "tab": "editor",
+              "label": "宏工作台"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "architecture",
+      "title": "架构与开发",
+      "description": "Rust + WebView2 工程结构、高精度执行引擎、IPC 协议、安全边界与 CI 发布流程",
+      "items": [
+        {
+          "id": "architecture/overview",
+          "file": "architecture/overview.md",
+          "title": "系统整体架构",
+          "summary": "进程模型、10 个 Rust 核心模块职责划分、前端 ESM 结构与资源打包约定。",
+          "keywords": [
+            "架构",
+            "模块",
+            "tao",
+            "wry",
+            "WebView2",
+            "AppState",
+            "AppPaths"
+          ],
+          "relatedTabs": [
+            {
+              "tab": "console",
+              "label": "系统控制台"
+            }
+          ]
+        },
+        {
+          "id": "architecture/execution-engine",
+          "file": "architecture/execution-engine.md",
+          "title": "宏编译与高精度执行引擎",
+          "summary": "宏编译优化、绝对/补偿时间线、前馈/PI 补偿、冰冻减速检测、SendInput 与 Interception 自回声过滤。",
+          "keywords": [
+            "编译器",
+            "时间线",
+            "QPC",
+            "前馈",
+            "PI",
+            "SendInput",
+            "Interception",
+            "冰冻检测",
+            "批处理"
+          ],
+          "relatedTabs": [
+            {
+              "tab": "params",
+              "label": "全局设置"
+            },
+            {
+              "tab": "macro",
+              "label": "绑定与方案"
+            }
+          ]
+        },
+        {
+          "id": "architecture/ipc-api",
+          "file": "architecture/ipc-api.md",
+          "title": "WebView2 IPC 通信接口",
+          "summary": "window.pywebview.api 异步桥接机制、superfaye.localhost 自定义协议与全量后端方法索引。",
+          "keywords": [
+            "IPC",
+            "bridge",
+            "pywebview",
+            "superfaye.localhost",
+            "API",
+            "dispatch"
+          ],
+          "relatedTabs": [
+            {
+              "tab": "console",
+              "label": "系统控制台"
+            }
+          ]
+        },
+        {
+          "id": "architecture/security-model",
+          "file": "architecture/security-model.md",
+          "title": "安全隔离与离线保证",
+          "summary": "AppPaths 路径沙箱、严格 CSP 与零外部 CDN、AI SSRF 校验、提权子进程边界与回归测试。",
+          "keywords": [
+            "安全",
+            "沙箱",
+            "CSP",
+            "SSRF",
+            "脱敏",
+            "release_safety_tests",
+            "AppPaths"
+          ],
+          "relatedTabs": [
+            {
+              "tab": "params",
+              "label": "全局设置"
+            }
+          ]
+        },
+        {
+          "id": "architecture/build-and-ci",
+          "file": "architecture/build-and-ci.md",
+          "title": "构建、测试与文档同步",
+          "summary": "MinGW UCRT64 工具链配置、--smoke-health 自检、247+ 单元测试、GitHub Actions 与 docs 同步命令。",
+          "keywords": [
+            "构建",
+            "CI",
+            "cargo test",
+            "sync-docs",
+            "GitHub Actions",
+            "Release"
+          ],
+          "relatedTabs": [
+            {
+              "tab": "console",
+              "label": "系统控制台"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

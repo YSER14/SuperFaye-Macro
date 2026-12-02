@@ -26,11 +26,15 @@ use crate::engine::precision::{
     sleep_until_target_pausable,
 };
 use crate::executor::compiler::{ActionOp, CompiledStep, materialize_compiled_macro, needs_runtime_expand, split_float_duration_preserve_sum};
+use crate::launcher::{LauncherService, MacroFpsSnapshot, MacroOutboundError, MacroOutboundSetting};
+use super::cryo::CryoSignal;
 use super::ExecutionError;
 
 #[derive(Debug, Clone)]
 pub struct ExecOptions {
     pub speed_factor: f64,
+    pub(super) cryo: Option<Arc<CryoSignal>>,
+    pub(crate) launcher: Option<Arc<LauncherService>>,
     pub timeline_mode: String,
     pub allow_early_ms: f64,
     pub wait_chunk_ms: f64,
@@ -106,6 +110,8 @@ impl ExecOptions {
 
         Self {
             speed_factor: cfg.get_f64("executor", "EXEC_SPEED_FACTOR", 1.0).max(0.05),
+            cryo: None,
+            launcher: None,
             timeline_mode: cfg
                 .get_str("executor", "TIMELINE_EXECUTION_MODE", "relative_compensated")
                 .to_ascii_lowercase(),
@@ -601,6 +607,8 @@ impl HardwareInputSender {
                 let pkt = build_mouse_scroll_input(*delta);
                 send_inputs(&[pkt])
             }
+            ActionOp::SetFps { .. } => Err("切帧动作必须在执行引擎中执行".into()),
+            ActionOp::Outbound { .. } => Err("出站阻断动作必须在执行引擎中执行".into()),
             ActionOp::MouseMoveFractional { .. } => Err("相对位移尚未取整".into()),
             ActionOp::Batch(_) => Err("批次必须通过 send_batch 发送".into()),
             ActionOp::Loop { .. } | ActionOp::TapScope { .. } | ActionOp::PendingBatch { .. } => {
@@ -798,6 +806,10 @@ impl<'a> RunnerClock<'a> {
         if delay_s <= 0.0 || stop.load(Ordering::Relaxed) {
             return;
         }
+        if let Some(cryo) = self.opts.cryo.as_deref().filter(|signal| signal.tracking()) {
+            self.wait_with_cryo(delay_s, cryo, stop, pause);
+            return;
+        }
         if self.is_abs {
             let now = now_secs();
             // Re-anchor if OS/driver stalls pushed the timeline >15ms into the past so we don't burst.
@@ -878,6 +890,65 @@ impl<'a> RunnerClock<'a> {
             }
         }
     }
+
+    fn wait_with_cryo(&mut self, delay_s: f64, cryo: &CryoSignal, stop: &AtomicBool, pause: &AtomicBool) {
+        let started = now_secs();
+        let mut speed = cryo.speed();
+        let scaled = delay_s / speed;
+        let compensate = !self.is_abs && self.opts.lag_compensation && !self.opts.low_cpu;
+        let duration = if compensate { self.comp.get_adjusted_target(scaled, 0.0002) } else { scaled };
+        let anchor = if self.is_abs && started - self.timeline_target <= 0.015 {
+            self.timeline_target
+        } else {
+            started
+        };
+        let mut target = anchor + duration;
+        let mut clean_sample = true;
+        while !stop.load(Ordering::Relaxed) {
+            let paused = wait_while_paused(stop, pause, Some(&mut target));
+            self.paused_total += paused;
+            let now = now_secs();
+            let observed_speed = cryo.speed();
+            if observed_speed != speed {
+                target = rescale_remaining_wait(target, now, speed, observed_speed);
+                speed = observed_speed;
+                clean_sample = false;
+            }
+            clean_sample &= paused == 0.0;
+
+            let deadline = self.deadline();
+            let end = target.min(deadline);
+            // A long hold can pick up a changed detection state without moving elapsed time.
+            let wake = end.min(now + 0.032);
+            let early = if self.is_abs && wake == target && deadline > target { self.allow_early_s } else { 0.0 };
+            if sleep_until_target_pausable(wake, early, self.wait_chunk_s, stop, pause, self.opts.low_cpu)
+                && wake == end
+            {
+                if compensate && clean_sample && end == target && !stop.load(Ordering::Relaxed) {
+                    self.comp.update_with_targets(now_secs() - started, scaled, duration);
+                }
+                break;
+            }
+        }
+        if self.is_abs {
+            self.timeline_target = target;
+        }
+    }
+}
+
+fn rescale_remaining_wait(target: f64, now: f64, previous: f64, next: f64) -> f64 {
+    if target <= now { target } else { now + (target - now) * previous / next }
+}
+
+#[cfg(test)]
+#[test]
+fn ice_transition_only_scales_remaining_time() {
+    let rate = super::cryo::SPEED_ON_ICE;
+    let target = rescale_remaining_wait(11.0, 10.5, 1.0, rate);
+    assert!((target - (10.5 + 0.5 / rate)).abs() < 1e-10);
+    let target = rescale_remaining_wait(target, 10.8, rate, 1.0);
+    assert!((target - (10.8 + 0.5 - 0.3 * rate)).abs() < 1e-10);
+    assert_eq!(rescale_remaining_wait(10.0, 11.0, 1.0, rate), 10.0);
 }
 
 fn execute_smooth_move_from(
@@ -996,6 +1067,8 @@ pub(crate) fn execute_macro_repeated(
     clock.timeline_target = now_secs();
 
     let mut axes: [RelativeAxis; 2] = Default::default();
+    let mut fps_snapshot = MacroFpsSnapshot::default();
+    let mut outbound_started = false;
     for _round in 0..repeat {
         let mut held_keys: Vec<(u32, u16)> = Vec::new();
         let mut held_mouse: Vec<MouseBtn> = Vec::new();
@@ -1017,6 +1090,38 @@ pub(crate) fn execute_macro_repeated(
                     break;
                 }
                 continue;
+            }
+
+            if let ActionOp::Outbound { setting } = step.op {
+                let exec = opts
+                    .launcher
+                    .as_ref()
+                    .ok_or_else(|| {
+                        ExecutionError::Failed("启动器服务未连接，无法执行出站阻断".into())
+                    })
+                    .and_then(|launcher| {
+                        launcher.apply_macro_outbound(setting, stop).map_err(|err| match err {
+                            MacroOutboundError::Interrupted => ExecutionError::Interrupted,
+                            MacroOutboundError::Failed(msg) => ExecutionError::Failed(msg),
+                        })
+                    });
+                match exec {
+                    Ok(()) => {
+                        outbound_started = matches!(setting, MacroOutboundSetting::PauseMs(_));
+                        clock.timeline_target = now_secs();
+                        if stop.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        continue;
+                    }
+                    Err(err) => {
+                        if matches!(setting, MacroOutboundSetting::PauseMs(_)) {
+                            outbound_started = true;
+                        }
+                        outcome = Err(err);
+                        break;
+                    }
+                }
             }
 
             if matches!(step.op, ActionOp::MouseMoveTo { .. }) {
@@ -1043,6 +1148,15 @@ pub(crate) fn execute_macro_repeated(
                     record_held(&mut held_keys, &mut held_mouse, item);
                 }
                 result.map_err(|err| err.message)
+            } else if let ActionOp::SetFps { target, value } = step.op {
+                opts.launcher
+                    .as_ref()
+                    .ok_or_else(|| "启动器服务未连接，无法执行宏切帧".to_string())
+                    .and_then(|launcher| {
+                        launcher
+                            .apply_macro_fps(target, value, &mut fps_snapshot)
+                            .map(|_| ())
+                    })
             } else {
                 sender.send_step(step).map(|()| {
                     match step.op {
@@ -1075,6 +1189,12 @@ pub(crate) fn execute_macro_repeated(
 
         if outcome.is_ok() {
             outcome = clock.check_interruption(stop);
+        }
+        if outcome.is_err()
+            && outbound_started
+            && let Some(launcher) = &opts.launcher
+        {
+            launcher.restore_macro_outbound_on_abort();
         }
         let cleanup = release_all(
             sender, &held_keys, &held_mouse,
@@ -1170,6 +1290,8 @@ mod tests {
     fn base_test_opts() -> ExecOptions {
         ExecOptions {
             speed_factor: 1.0,
+            cryo: None,
+            launcher: None,
             timeline_mode: "relative_compensated".to_string(),
             allow_early_ms: 0.5,
             wait_chunk_ms: 8.0,
@@ -1856,5 +1978,281 @@ mod tests {
             Err(ExecutionError::TimedOut),
         );
         assert!(sender.events.lock().is_empty());
+    }
+
+    fn setup_test_launcher(dir: &std::path::Path) -> (Arc<LauncherService>, std::path::PathBuf, std::path::PathBuf) {
+        let plugins_root = dir.join("Plugins");
+        let fufu_dir = plugins_root.join("FuFuPlugin");
+        std::fs::create_dir_all(&fufu_dir).unwrap();
+        std::fs::write(fufu_dir.join("FufuLauncher.UnlockerIsland.dll"), [0; 16]).unwrap();
+        let ini_path = fufu_dir.join("config.ini");
+        std::fs::write(
+            &ini_path,
+            "[General]\nName = FuFuPlugin\nFile = FufuLauncher.UnlockerIsland.dll\n[FpsUnlock]\nType = bool\nValue = 0\n[TargetFps]\nType = int\nValue = 60\n",
+        )
+        .unwrap();
+        let logic_path = dir.join("LogicFrame.ini");
+        std::fs::write(&logic_path, "[LogicalFps]\nValue=60\n").unwrap();
+        let paths = crate::core::paths::AppPaths::from_root(dir.to_path_buf());
+        let launcher = Arc::new(LauncherService::new(paths, Arc::new(RingConsole::new(64))));
+        launcher
+            .update_config(&serde_json::json!({
+                "plugins_dir": plugins_root,
+            }))
+            .unwrap();
+        launcher.select_logic_frame(&logic_path).unwrap();
+        (launcher, ini_path, logic_path)
+    }
+
+    #[test]
+    fn mid_macro_fps_switch_executes_in_order_and_persists_without_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let (launcher, ini_path, logic_path) = setup_test_launcher(dir.path());
+        let compiled = compile_macro(
+            &[
+                serde_json::json!(["kd", "w", 0]),
+                serde_json::json!(["fps", 144, "plugin"]),
+                serde_json::json!(["fps", 220, "logic"]),
+                serde_json::json!(["ku", "w", 0]),
+            ],
+            100,
+        )
+        .unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let sender = RecordingSender {
+            events: Mutex::new(Vec::new()),
+            moves: Mutex::new(Vec::new()),
+            mouse_releases: Mutex::new(Vec::new()),
+            stop_after_key: 0,
+            stop_after_mouse: None,
+            stop_flag: Arc::clone(&stop),
+        };
+        let mut opts = base_test_opts();
+        opts.launcher = Some(launcher);
+        assert_eq!(
+            execute_macro_once(&compiled, &stop, &AtomicBool::new(false), &sender, &opts),
+            Ok(())
+        );
+        let events = sender.events.lock().clone();
+        assert_eq!(events, vec![(0x57, false), (0x57, true)]);
+        let ini_text = std::fs::read_to_string(&ini_path).unwrap();
+        assert!(ini_text.contains("Value = 1"));
+        assert!(ini_text.contains("Value = 144"));
+        assert_eq!(std::fs::read_to_string(&logic_path).unwrap(), "[LogicalFps]\nValue=220\n");
+
+        // Running a switch + second switch + restore reverts both targets back to pre-macro (0, 60) / 60.
+        let restore_compiled = compile_macro(
+            &[
+                serde_json::json!(["fps", 144, "plugin"]),
+                serde_json::json!(["fps", 165, "plugin"]),
+                serde_json::json!(["fps", 220, "logic"]),
+                serde_json::json!(["fps", "restore", "both"]),
+            ],
+            100,
+        )
+        .unwrap();
+        std::fs::write(&logic_path, "[LogicalFps]\nValue=60\n").unwrap();
+        std::fs::write(
+            &ini_path,
+            "[General]\nName = FuFuPlugin\nFile = FufuLauncher.UnlockerIsland.dll\n[FpsUnlock]\nType = bool\nValue = 0\n[TargetFps]\nType = int\nValue = 60\n",
+        )
+        .unwrap();
+        assert_eq!(
+            execute_macro_once(&restore_compiled, &stop, &AtomicBool::new(false), &sender, &opts),
+            Ok(())
+        );
+        let restored_ini = std::fs::read_to_string(&ini_path).unwrap();
+        assert!(restored_ini.contains("Value = 0"));
+        assert!(restored_ini.contains("Value = 60"));
+        assert_eq!(std::fs::read_to_string(&logic_path).unwrap(), "[LogicalFps]\nValue=60\n");
+    }
+
+    #[test]
+    fn stopped_macro_keeps_switched_fps_and_missing_launcher_fails_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let (launcher, ini_path, _) = setup_test_launcher(dir.path());
+        let compiled = compile_macro(
+            &[
+                serde_json::json!(["fps", 165, "plugin"]),
+                serde_json::json!(["kd", "w", 5]),
+                serde_json::json!(["fps", 60, "plugin"]),
+                serde_json::json!(["ku", "w", 0]),
+            ],
+            100,
+        )
+        .unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let sender = RecordingSender {
+            events: Mutex::new(Vec::new()),
+            moves: Mutex::new(Vec::new()),
+            mouse_releases: Mutex::new(Vec::new()),
+            stop_after_key: 0x57,
+            stop_after_mouse: None,
+            stop_flag: Arc::clone(&stop),
+        };
+        let mut opts = base_test_opts();
+        opts.launcher = Some(launcher);
+        assert_eq!(
+            execute_macro_once(&compiled, &stop, &AtomicBool::new(false), &sender, &opts),
+            Err(ExecutionError::Interrupted)
+        );
+        assert!(std::fs::read_to_string(&ini_path).unwrap().contains("Value = 165"));
+
+        let missing_launcher = compile_macro(&[serde_json::json!(["fps", 120, "plugin"])], 100).unwrap();
+        let stop2 = Arc::new(AtomicBool::new(false));
+        let sender2 = RecordingSender {
+            events: Mutex::new(Vec::new()),
+            moves: Mutex::new(Vec::new()),
+            mouse_releases: Mutex::new(Vec::new()),
+            stop_after_key: 0,
+            stop_after_mouse: None,
+            stop_flag: stop2.clone(),
+        };
+        assert!(matches!(
+            execute_macro_once(&missing_launcher, &stop2, &AtomicBool::new(false), &sender2, &base_test_opts()),
+            Err(ExecutionError::Failed(_))
+        ));
+    }
+
+    #[test]
+    fn outbound_waits_for_activation_and_restores_on_abort_or_explicit_step_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let (launcher, _, _) = setup_test_launcher(dir.path());
+        let exe = dir.path().join("YuanShen.exe");
+        std::fs::write(&exe, []).unwrap();
+        launcher
+            .update_config(&serde_json::json!({ "game_dir": dir.path() }))
+            .unwrap();
+
+        let activated = Arc::new(AtomicBool::new(false));
+        let restored_events = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let active_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        {
+            let activated_c = Arc::clone(&activated);
+            let restored_c = Arc::clone(&restored_events);
+            let active_c = Arc::clone(&active_count);
+            launcher.set_test_outbound_monitor(move |millis, mark_active, is_restored| {
+                std::thread::sleep(Duration::from_millis(25));
+                activated_c.store(true, Ordering::Release);
+                active_c.fetch_add(1, Ordering::AcqRel);
+                mark_active();
+                let deadline = std::time::Instant::now() + Duration::from_millis(u64::from(millis));
+                while std::time::Instant::now() < deadline {
+                    if is_restored() {
+                        restored_c.fetch_add(1, Ordering::AcqRel);
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                active_c.fetch_sub(1, Ordering::AcqRel);
+                Ok(())
+            });
+        }
+
+        // Case 1: Normal completion WITHOUT explicit restore keeps outbound active, and key happens AFTER activation.
+        struct ActivationCheckSender {
+            events: Mutex<Vec<(u16, bool)>>,
+            saw_activated_on_key: AtomicBool,
+            activated: Arc<AtomicBool>,
+            stop_after_key: u16,
+            stop_flag: Arc<AtomicBool>,
+        }
+        impl InputSender for ActivationCheckSender {
+            fn send_step(&self, step: &CompiledStep) -> Result<(), String> {
+                if let ActionOp::Key { vk, up, .. } = step.op {
+                    if !up && self.activated.load(Ordering::Acquire) {
+                        self.saw_activated_on_key.store(true, Ordering::Release);
+                    }
+                    self.events.lock().push((vk, up));
+                    if !up && vk == self.stop_after_key {
+                        self.stop_flag.store(true, Ordering::SeqCst);
+                    }
+                }
+                Ok(())
+            }
+            fn release_key(&self, vk: u16) -> Result<(), String> {
+                self.events.lock().push((vk, true));
+                Ok(())
+            }
+            fn release_mouse(&self, _btn: MouseBtn) -> Result<(), String> { Ok(()) }
+        }
+
+        let compiled_keep = compile_macro(
+            &[
+                serde_json::json!(["outbound", 800]),
+                serde_json::json!(["kd", "w", 0]),
+                serde_json::json!(["ku", "w", 0]),
+            ],
+            100,
+        )
+        .unwrap();
+        let stop1 = Arc::new(AtomicBool::new(false));
+        let sender1 = ActivationCheckSender {
+            events: Mutex::new(Vec::new()),
+            saw_activated_on_key: AtomicBool::new(false),
+            activated: Arc::clone(&activated),
+            stop_after_key: 0,
+            stop_flag: Arc::clone(&stop1),
+        };
+        let mut opts = base_test_opts();
+        opts.launcher = Some(Arc::clone(&launcher));
+        assert_eq!(
+            execute_macro_once(&compiled_keep, &stop1, &AtomicBool::new(false), &sender1, &opts),
+            Ok(())
+        );
+        assert!(sender1.saw_activated_on_key.load(Ordering::Acquire));
+        assert_eq!(restored_events.load(Ordering::Acquire), 0);
+        assert_eq!(active_count.load(Ordering::Acquire), 1);
+
+        // Case 2: Aborting mid-macro automatically triggers immediate restore.
+        let compiled_abort = compile_macro(
+            &[
+                serde_json::json!(["outbound", 5000]),
+                serde_json::json!(["kd", "e", 10]),
+                serde_json::json!(["ku", "e", 0]),
+            ],
+            100,
+        )
+        .unwrap();
+        let stop2 = Arc::new(AtomicBool::new(false));
+        let sender2 = ActivationCheckSender {
+            events: Mutex::new(Vec::new()),
+            saw_activated_on_key: AtomicBool::new(false),
+            activated: Arc::clone(&activated),
+            stop_after_key: 0x45,
+            stop_flag: Arc::clone(&stop2),
+        };
+        assert_eq!(
+            execute_macro_once(&compiled_abort, &stop2, &AtomicBool::new(false), &sender2, &opts),
+            Err(ExecutionError::Interrupted)
+        );
+        assert_eq!(active_count.load(Ordering::Acquire), 0);
+        assert!(restored_events.load(Ordering::Acquire) >= 1);
+
+        // Case 3: Explicit ["outbound", "restore"] restores cleanly mid-macro.
+        let before_explicit = restored_events.load(Ordering::Acquire);
+        let compiled_explicit = compile_macro(
+            &[
+                serde_json::json!(["outbound", 5000]),
+                serde_json::json!(["wait", 5]),
+                serde_json::json!(["outbound", "restore"]),
+            ],
+            100,
+        )
+        .unwrap();
+        let stop3 = Arc::new(AtomicBool::new(false));
+        let sender3 = ActivationCheckSender {
+            events: Mutex::new(Vec::new()),
+            saw_activated_on_key: AtomicBool::new(false),
+            activated: Arc::clone(&activated),
+            stop_after_key: 0,
+            stop_flag: Arc::clone(&stop3),
+        };
+        assert_eq!(
+            execute_macro_once(&compiled_explicit, &stop3, &AtomicBool::new(false), &sender3, &opts),
+            Ok(())
+        );
+        assert_eq!(active_count.load(Ordering::Acquire), 0);
+        assert_eq!(restored_events.load(Ordering::Acquire), before_explicit + 1);
     }
 }

@@ -1,5 +1,6 @@
 export const state = {
   macros: [],
+  macrosDir: '',
   macroTree: { name: '宏', path: '宏', folders: [], files: [] },
   selectedMacro: null,
   editorRows: [],
@@ -17,8 +18,9 @@ export const state = {
   editorDirty: false,
   consoleLastId: 0,
   consoleLineCount: 0,
-  currentTab: 'macro',
+  currentTab: 'launch',
   showDebugParams: false,
+  launcherOverview: null,
   // 多方案（绑定组）：一个方案＝一整套触发键绑定，数量不限
   schemes: [],
   activeSchemeId: null,

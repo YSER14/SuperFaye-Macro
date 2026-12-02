@@ -55,6 +55,14 @@ function normalizeRows(rows) {
   return (Array.isArray(rows) ? rows : []).map((row) => cloneAction(row));
 }
 
+function normalizeComboStats(stats) {
+  if (!stats) return null;
+  const { multiplier, stamina, fps } = stats;
+  if (![multiplier, stamina, fps].every(Number.isFinite)) return null;
+  if (multiplier < 0 || stamina < 0 || fps <= 0) return null;
+  return { multiplier, stamina, fps };
+}
+
 /** v1 / 脏数据 → v2；认不出就返回空库 */
 function migrate(raw) {
   const lib = blankLibrary();
@@ -71,12 +79,14 @@ function migrate(raw) {
       const name = normalizeName(g.name);
       if (!name || seen.has(name)) return;
       seen.add(name);
+      const comboStats = normalizeComboStats(g.comboStats);
       lib.groups.push({
         id: String(g.id || newId()),
         name,
         folder: normalizeFolder(g.folder),
         rows: normalizeRows(g.rows),
         savedAt: Number(g.savedAt) || Date.now(),
+        ...(comboStats && { comboStats }),
       });
     });
     return lib;
@@ -304,7 +314,7 @@ export function deleteGroupFolder(name) {
  * 把一个宏组存进库。
  * @param {string} name 组名（库里唯一）
  * @param {Array} rows 组里那一串动作
- * @param {{folder?:string, overwrite?:boolean}} [options]
+ * @param {{folder?:string, overwrite?:boolean, comboStats?:{multiplier:number, stamina:number, fps:number}}} [options]
  *        folder 不给就沿用库里原位置（新组＝未分类）；overwrite=false 时重名返回 conflict
  * @returns {{ok:boolean, name:string, updated:boolean, persisted:boolean, folder:string, conflict?:boolean}}
  */
@@ -327,18 +337,24 @@ export function saveGroupToLibrary(name, rows, options = {}) {
   const folderWanted = Object.prototype.hasOwnProperty.call(options, 'folder')
     ? normalizeFolder(options.folder)
     : (existing ? existing.folder : UNFILED_FOLDER);
+  const savedRows = normalizeRows(rows);
 
   if (existing) {
-    existing.rows = normalizeRows(rows);
+    if (existing.comboStats && JSON.stringify(existing.rows) !== JSON.stringify(savedRows)) {
+      delete existing.comboStats;
+    }
+    existing.rows = savedRows;
     existing.folder = folderWanted;
     existing.savedAt = Date.now();
   } else {
+    const comboStats = normalizeComboStats(options.comboStats);
     lib.groups.push({
       id: newId(),
       name: clean,
       folder: folderWanted,
-      rows: normalizeRows(rows),
+      rows: savedRows,
       savedAt: Date.now(),
+      ...(comboStats && { comboStats }),
     });
   }
 
@@ -455,6 +471,7 @@ export function groupLibraryEntries() {
       label: group.name,
       count: countActionsDeep(rows),
       nested: false,
+      comboStats: group.comboStats,
     });
 
     findGroupPaths(rows).forEach((groupPath) => {

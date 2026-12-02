@@ -5,8 +5,10 @@ import { openConfirmDialog } from '../core/dialog.js';
 import { isContainerAction, pathKey } from './action-model.js';
 import { getActionAtPath, getParentInsertTarget, insertRowsAtTarget } from './action-ops.js';
 import { fillActionEditorByAction } from './action-form.js';
-import { groupLibraryEntries, rowsFromLibrary, deleteGroupFromLibrary, listGroupFolders, createGroupFolder, deleteGroupFolder, updateGroupInLibrary, hasGroupInLibrary } from './group-lib.js';
+import { groupLibraryEntries, rowsFromLibrary, deleteGroupFromLibrary, listGroupFolders, createGroupFolder, deleteGroupFolder, updateGroupInLibrary, hasGroupInLibrary, findGroup, saveGroupToLibrary } from './group-lib.js';
 import { openEditGroupDialog, openNewFolderDialog, openGroupNameDialog } from './group-editor-dialog.js';
+
+const groupSearchQueries = new Map();
 
 export const BLOCK_CATALOG = [
   {
@@ -77,6 +79,56 @@ export const BLOCK_CATALOG = [
         tone: 'view',
         hint: '按 dx,dy 转视角，带时长',
         make: () => [['view', [0, 2], 50]],
+      },
+    ],
+  },
+  {
+    group: '帧率',
+    items: [
+      {
+        type: 'fps',
+        label: '插件切帧',
+        icon: 'gauge',
+        tone: 'fps',
+        hint: '开启插件解帧并设置 TargetFps（如 131）',
+        make: () => [['fps', 131, 'plugin']],
+      },
+      {
+        type: 'fps_restore',
+        label: '切回帧率',
+        icon: 'gauge',
+        tone: 'fps',
+        hint: '恢复执行本次宏切帧前的原帧率设置',
+        make: () => [['fps', 'restore', 'both']],
+      },
+      {
+        type: 'fps_logic',
+        label: '逻辑帧率',
+        icon: 'gauge',
+        tone: 'fps',
+        hint: '修改 LogicFrame.ini 中的逻辑帧率（如 220）',
+        make: () => [['fps', 220, 'logic']],
+      },
+    ],
+  },
+  {
+    group: '网络',
+    items: [
+      {
+        type: 'outbound',
+        label: '阻断出站',
+        icon: 'shield',
+        tone: 'outbound',
+        hint: '临时阻断游戏出站网络（100–60000 ms，生效后继续执行）',
+        make: () => [['outbound', 1100]],
+      },
+      {
+        type: 'outbound_restore',
+        label: '恢复出站',
+        icon: 'shield',
+        tone: 'outbound',
+        hint: '提前结束当前出站阻断并恢复网络连接',
+        make: () => [['outbound', 'restore']],
       },
     ],
   },
@@ -179,13 +231,19 @@ export function insertPaletteBlock(type, target) {
   }
   currentListRenderer()();
 
-  if (type === 'import') {
+  if (type === 'import' || type === 'fps' || type === 'fps_logic' || type === 'outbound') {
     const input = q('#actionArg1');
     if (input) {
       input.focus();
       input.select();
     }
-    showToast('已插入「调用子宏」：请在底部参数条修改子宏路径');
+    showToast(
+      type === 'import'
+        ? '已插入「调用子宏」：请在底部参数条修改子宏路径'
+        : type === 'outbound'
+          ? '已插入「阻断出站」：可在底部参数条或双击块修改阻断毫秒数'
+          : `已插入「${item.label}」：可在底部参数条或双击块修改目标帧率`,
+    );
   }
 
   return lastPath;
@@ -310,7 +368,37 @@ function makePaletteBlock(item) {
   return el;
 }
 
-function makeLibraryBlock(entry) {
+async function addFolderGroup(folder, sourceName) {
+  const copying = Boolean(sourceName);
+  const payload = await openGroupNameDialog({
+    name: copying ? `${sourceName.slice(0, 56)} 副本` : '新连招',
+    title: copying ? '复制宏组' : '新建连招',
+    describe: folder ? `保存到「${folder}」文件夹。` : '保存到「未分类」。',
+    submitText: copying ? '复制' : '新建',
+  });
+  if (!payload) return;
+
+  const source = copying ? findGroup(sourceName) : null;
+  if (copying && !source) {
+    showToast('源宏组已经不在库里了');
+    return;
+  }
+  const result = saveGroupToLibrary(payload.name, source?.rows ?? [], {
+    folder,
+    overwrite: false,
+    comboStats: source?.comboStats,
+  });
+  if (!result.ok) {
+    showToast(`库里已经有「${payload.name}」了`);
+    return;
+  }
+  groupSearchQueries.delete(folder);
+  renderBlockPalette();
+  if (!copying) insertLibraryGroup(result.name);
+  else showToast(`已复制为「${result.name}」`);
+}
+
+function makeLibraryBlock(entry, canDuplicate) {
   const el = document.createElement('div');
   el.className = `palette-block palette-lib${entry.nested ? ' nested' : ''}`;
   el.draggable = true;
@@ -335,6 +423,16 @@ function makeLibraryBlock(entry) {
     ? `来自「${entry.name}」· ${entry.count} 块`
     : (entry.folder ? `${entry.count} 块 · ${entry.folder}` : `${entry.count} 块 · 未分类`);
   text.append(name, hint);
+  let stats = null;
+  if (entry.comboStats) {
+    const { multiplier, stamina, fps } = entry.comboStats;
+    hint.textContent = `${fps} FPS · ${entry.count} 块`;
+    stats = document.createElement('small');
+    stats.className = 'pb-combo-stats';
+    stats.textContent = `倍率 ${multiplier.toFixed(1)} · 体力 ${stamina}`;
+    el.title += `\n${stats.textContent} · ${fps} FPS`;
+    el.classList.add('has-combo-stats');
+  }
 
   const edit = document.createElement('button');
   edit.type = 'button';
@@ -390,13 +488,28 @@ function makeLibraryBlock(entry) {
     renderBlockPalette();
   });
 
-  el.append(icon, text, edit, del);
+  el.append(icon, text, edit);
+  if (canDuplicate && !entry.nested) {
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'pb-del';
+    copy.appendChild(iconEl('copy', 11));
+    copy.title = `复制宏组：${entry.name}`;
+    copy.setAttribute('aria-label', copy.title);
+    copy.addEventListener('click', (e) => {
+      e.stopPropagation();
+      addFolderGroup(entry.folder, entry.name);
+    });
+    el.appendChild(copy);
+  }
+  el.appendChild(del);
+  if (stats) el.appendChild(stats);
 
   const insert = () => insertLibraryGroup(entry.name, entry.groupPath);
 
   el.addEventListener('click', insert);
   el.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') {
+    if (e.target === el && (e.key === 'Enter' || e.key === ' ')) {
       e.preventDefault();
       insert();
     }
@@ -443,7 +556,8 @@ function makeFolderSection(folder, entries) {
 
   const countEl = document.createElement('span');
   countEl.className = 'palette-folder-count';
-  countEl.textContent = String(entries.filter((entry) => !entry.nested).length);
+  const total = entries.filter((entry) => !entry.nested).length;
+  countEl.textContent = String(total);
   head.appendChild(countEl);
 
   if (folder) {
@@ -480,6 +594,17 @@ function makeFolderSection(folder, entries) {
   if (collapsed) return wrap;
 
   if (!entries.length) {
+    if (folder) {
+      const tools = document.createElement('div');
+      tools.className = 'palette-folder-tools';
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'palette-mini-btn';
+      add.textContent = '＋ 新建';
+      add.addEventListener('click', () => addFolderGroup(folder));
+      tools.appendChild(add);
+      wrap.appendChild(tools);
+    }
     const empty = document.createElement('div');
     empty.className = 'palette-folder-empty';
     empty.textContent = folder ? '空文件夹' : '还没有宏组';
@@ -487,7 +612,42 @@ function makeFolderSection(folder, entries) {
     return wrap;
   }
 
-  entries.forEach((entry) => wrap.appendChild(makeLibraryBlock(entry)));
+  const cards = entries.map((entry) => ({ entry, block: makeLibraryBlock(entry, true) }));
+  const tools = document.createElement('div');
+  tools.className = 'palette-folder-tools';
+  const search = document.createElement('input');
+  search.type = 'search';
+  search.placeholder = '搜索连招';
+  search.setAttribute('aria-label', `搜索${folder || '未分类'}连招`);
+  search.value = groupSearchQueries.get(folder) ?? '';
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'palette-mini-btn';
+  add.textContent = '＋ 新建';
+  add.addEventListener('click', () => addFolderGroup(folder));
+  tools.append(search, add);
+  wrap.appendChild(tools);
+
+  const empty = document.createElement('div');
+  empty.className = 'palette-folder-empty';
+  empty.textContent = '没有匹配的连招';
+  wrap.appendChild(empty);
+
+  const filterCards = () => {
+    const query = search.value.trim().toLowerCase();
+    groupSearchQueries.set(folder, search.value);
+    let matches = 0;
+    cards.forEach(({ entry, block }) => {
+      const visible = entry.name.toLowerCase().includes(query) || entry.label.toLowerCase().includes(query);
+      block.hidden = !visible;
+      if (visible && !entry.nested) matches += 1;
+    });
+    empty.hidden = cards.some(({ block }) => !block.hidden);
+    countEl.textContent = query ? `${matches} / ${total}` : String(total);
+  };
+  search.addEventListener('input', filterCards);
+  filterCards();
+  cards.forEach(({ block }) => wrap.appendChild(block));
   return wrap;
 }
 

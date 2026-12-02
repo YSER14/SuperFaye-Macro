@@ -144,7 +144,11 @@ impl GroupLibStore {
             }
             obj.insert("name".to_string(), json!(name));
             obj.insert("folder".to_string(), json!(folder));
-            obj.insert("rows".to_string(), rows.cloned().unwrap_or_else(|| json!([])));
+            let saved_rows = rows.cloned().unwrap_or_else(|| json!([]));
+            if obj.get("rows") != Some(&saved_rows) {
+                obj.remove("comboStats");
+            }
+            obj.insert("rows".to_string(), saved_rows);
             obj.insert("savedAt".to_string(), json!(now_ms));
 
             let new_group = Value::Object(obj);

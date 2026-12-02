@@ -13,7 +13,7 @@ for %%A in (%*) do (
 call :probe_toolchain
 
 set "HAS_BIN=0"
-if exist "%~dp0superfaye-macro.exe" if exist "%~dp0WebView2Loader.dll" set "HAS_BIN=1"
+if exist "%~dp0superfaye-launcher.exe" if exist "%~dp0WebView2Loader.dll" set "HAS_BIN=1"
 
 if "%FORCE_BUILD%"=="1" (
     if "%HAS_TOOLCHAIN%"=="0" (
@@ -30,7 +30,7 @@ if "%HAS_BIN%"=="1" (
         set "MACRO_CHECK_ROOT=%~dp0"
         powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ^
           "$root = $env:MACRO_CHECK_ROOT.TrimEnd('\');" ^
-          "$exe = Join-Path $root 'superfaye-macro.exe';" ^
+          "$exe = Join-Path $root 'superfaye-launcher.exe';" ^
           "$t = (Get-Item -LiteralPath $exe).LastWriteTime;" ^
           "$watch = @();" ^
           "foreach ($d in @('src','webui','assets')) { $p = Join-Path $root $d; if (Test-Path -LiteralPath $p) { $watch += Get-ChildItem -LiteralPath $p -Recurse -File -ErrorAction SilentlyContinue } };" ^
@@ -50,12 +50,12 @@ if "%HAS_TOOLCHAIN%"=="1" (
 )
 
 if "%SMOKE_CHECK%"=="1" if not "%MACRO_AUTO_FETCH%"=="1" (
-    echo [错误] 当前目录缺少 superfaye-macro.exe 或 WebView2Loader.dll，且未安装 Rust/MinGW 编译环境。
+    echo [错误] 当前目录缺少 superfaye-launcher.exe 或 WebView2Loader.dll，且未安装 Rust/MinGW 编译环境。
     echo [提示] 可从 GitHub Releases 下载预编译包，或先运行 setup-env.bat 安装编译环境。
     exit /b 1
 )
 
-echo [提示] 当前目录缺少预编译程序（superfaye-macro.exe / WebView2Loader.dll），且本机未安装 Rust / MinGW 编译环境。
+echo [提示] 当前目录缺少预编译程序（superfaye-launcher.exe / WebView2Loader.dll），且本机未安装 Rust / MinGW 编译环境。
 echo.
 echo   [1] 从 GitHub Releases 自动下载预编译程序（推荐，免装环境直接运行）
 echo   [2] 自动安装 Rust + MinGW 编译环境并从源码构建
@@ -92,25 +92,25 @@ if "%HAS_WEBVIEW2%"=="0" (
 )
 
 rem Stage executable, WebView2Loader & shortcut icon into ASCII temp/appdata paths for Windows compatibility.
-set "MACRO_BIN_DIR=%TEMP%\SuperFayeMacro-Rust"
+set "MACRO_BIN_DIR=%TEMP%\SuperFayeLauncher-Rust"
 if not exist "%MACRO_BIN_DIR%" mkdir "%MACRO_BIN_DIR%" >nul 2>&1
 
 rem Force-copy so a newer leftover in TEMP cannot shadow the project exe.
-copy /Y "%~dp0superfaye-macro.exe" "%MACRO_BIN_DIR%\superfaye-macro.exe" >nul || exit /b 1
+copy /Y "%~dp0superfaye-launcher.exe" "%MACRO_BIN_DIR%\superfaye-launcher.exe" >nul || exit /b 1
 if exist "%~dp0WebView2Loader.dll" copy /Y "%~dp0WebView2Loader.dll" "%MACRO_BIN_DIR%\WebView2Loader.dll" >nul
 if defined LOCALAPPDATA if exist "%~dp0webui\assets\icon.ico" (
-    if not exist "%LOCALAPPDATA%\MacroDriver-Rust" mkdir "%LOCALAPPDATA%\MacroDriver-Rust" >nul 2>&1
-    fc /b "%~dp0webui\assets\icon.ico" "%LOCALAPPDATA%\MacroDriver-Rust\icon.ico" >nul 2>&1 || copy /Y "%~dp0webui\assets\icon.ico" "%LOCALAPPDATA%\MacroDriver-Rust\icon.ico" >nul
+    if not exist "%LOCALAPPDATA%\SuperFaye-Launcher" mkdir "%LOCALAPPDATA%\SuperFaye-Launcher" >nul 2>&1
+    fc /b "%~dp0webui\assets\icon.ico" "%LOCALAPPDATA%\SuperFaye-Launcher\icon.ico" >nul 2>&1 || copy /Y "%~dp0webui\assets\icon.ico" "%LOCALAPPDATA%\SuperFaye-Launcher\icon.ico" >nul
 )
 
 set "MACRO_PROJECT_ROOT=%~dp0"
 if "%SMOKE_CHECK%"=="1" (
-    "%MACRO_BIN_DIR%\superfaye-macro.exe" --smoke-health
+    "%MACRO_BIN_DIR%\superfaye-launcher.exe" --smoke-health
     exit /b %errorlevel%
 )
 
-echo [启动] 正在打开 SuperFaye Macro (Rust)...
-start "" /d "%~dp0" "%MACRO_BIN_DIR%\superfaye-macro.exe" %*
+echo [启动] 正在打开 SuperFaye Launcher (Rust)...
+start "" /d "%~dp0" "%MACRO_BIN_DIR%\superfaye-launcher.exe" %*
 exit /b 0
 
 :probe_toolchain
@@ -162,18 +162,16 @@ powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ^
   "if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force };" ^
   "Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing;" ^
   "Expand-Archive -LiteralPath $zip -DestinationPath $stage -Force;" ^
-  "$exe = Get-ChildItem -Path $stage -Filter 'superfaye-macro.exe' -Recurse | Select-Object -First 1;" ^
+  "$exe = Get-ChildItem -Path $stage -Filter 'superfaye-launcher.exe' -Recurse | Select-Object -First 1;" ^
   "$dll = Get-ChildItem -Path $stage -Filter 'WebView2Loader.dll' -Recurse | Select-Object -First 1;" ^
   "if (-not $exe -or -not $dll) { throw '下载的压缩包缺少必要运行文件' };" ^
-  "Copy-Item -LiteralPath $exe.FullName -Destination (Join-Path $root 'superfaye-macro.exe') -Force;" ^
+  "Copy-Item -LiteralPath $exe.FullName -Destination (Join-Path $root 'superfaye-launcher.exe') -Force;" ^
   "Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $root 'WebView2Loader.dll') -Force;" ^
-  "Unblock-File -LiteralPath (Join-Path $root 'superfaye-macro.exe') -ErrorAction SilentlyContinue;" ^
-  "Unblock-File -LiteralPath (Join-Path $root 'WebView2Loader.dll') -ErrorAction SilentlyContinue;" ^
   "Remove-Item -LiteralPath $zip, $stage -Recurse -Force -ErrorAction SilentlyContinue"
 if errorlevel 1 (
     echo [错误] 自动下载失败。请检查网络连接，或手动前往以下页面下载解压后使用：
     echo        https://github.com/YSER14/SuperFaye-Macro/releases
     exit /b 1
 )
-echo [完成] 已下载并配置好 superfaye-macro.exe 与 WebView2Loader.dll
+echo [完成] 已下载并配置好 superfaye-launcher.exe 与 WebView2Loader.dll
 exit /b 0

@@ -1,12 +1,12 @@
-# SuperFaye-Macro
+# SuperFaye Launcher
 
-**Windows 键鼠宏编辑器 & 自动化工作台** —— 把「一行宏」变成看得见、改得动的动作序列与节点流程图。
+**游戏启动器 · 插件管理 · 服务器切换 & Windows 键鼠宏自动化工作台** —— 集成普通游戏启动、插件文件与配置管理、服务器切换，以及可视化的宏动作编排与节点自动化流程。
 
-`Rust + WebView2` · `MIT 许可` · `Windows 10 / 11 x64` · `247 项单元测试` · `全离线前端` · [快速开始](#快速开始) · [宏语法](#宏格式参考) · [节点清单](#自动化节点清单)
+`Rust + WebView2` · `MIT 许可` · `Windows 10 / 11 x64` · `全离线前端` · [快速开始](#快速开始) · [完整文档中心](docs/README.md) · [静态文档站](docs/index.html) · [宏语法](#宏格式参考) · [节点清单](#自动化节点清单)
 
 ---
 
-**SuperFaye-Macro** 是一个基于 **Rust + Windows 原生 WebView2** 构建的本地桌面键鼠宏控制台与自动化流程编辑器。  
+**SuperFaye Launcher**（原 SuperFaye-Macro）是一个基于 **Rust + Windows 原生 WebView2** 构建的本地桌面游戏启动器与键鼠宏自动化工作台。
 无需安装 Python 运行时，也无需打开外部浏览器：你录一段真实操作，或者把手里已有的 XMBC 宏串、旧版 JSON 宏丢进去，它就会自动拆开成看得懂、能拖拽编排的动作列表与节点流程图，再配合热键触发方案与底层输入驱动跑起来。
 
 ```mermaid
@@ -72,15 +72,78 @@ flowchart LR
 
 - **顶部状态条**：实时显示当前运行实例数、全局暂停状态、录制状态及已捕获的动作/轨迹点数。
 - **左下角引擎控制坞**：一键开关全局热键监听、触发全局暂停，或立即停止全部运行中的宏。
+- **界面语言与字体**：全局设置顶部可切换 **14 种界面语言**（简体/繁体中文、English、日本語、한국어、Español、Português、Français、Deutsch、Русский、Italiano、Tiếng Việt、Bahasa Indonesia、Türkçe），默认跟随系统语言；界面字体可在系统字体中搜索、用当前语言预览。两者都是改完即时生效，偏好只写本机。
 
 | 工作区页签 | 主要用途 |
 | --- | --- |
+| **游戏启动** | 客户端状态概览、一键启动游戏、联动开启监听与浮层、快捷插件预设 |
+| **插件配置** | 管理 `Plugins` 目录、INI 参数与预设、版本守卫、逻辑帧率与 WFP 临时出站阻断 |
+| **游戏与切服** | 配置显示模式/分辨率/HDR/附加参数、游戏运行期性能托管、国/B/国际服无损切换 |
 | **绑定与方案** | 管理宏文件树、切换/复制触发方案、设置按键触发模式与试跑测试 |
-| **宏工作台** | 动作列表编辑、3D/2D 录制与轨迹化简、组合块库、导入 XMBC/JSON 文本 |
+| **宏工作台** | 动作列表编辑、3D/2D 录制与轨迹化简、组合块库、导入 XMBC/雷蛇/罗技/JSON 文本 |
 | **节点自动化** | 内嵌可视化节点画布编辑器（`automation_editor.html`），支持流程连线、取色找图 OCR 与变量引用 |
-| **键鼠浮层** | 屏幕上的键鼠状态显示：透明置顶、点击穿透、宏注入按键异色，四套布局可切（直播 / 录屏 / 复盘用） |
-| **全局设置** | 调优执行精度、时间轴模式、录制化简管线、快捷键及输入后端，支持配置导入/导出 |
+| **键鼠浮层** | 屏幕上的键鼠状态显示：透明置顶、点击穿透、宏注入按键异色，五套布局可切（直播 / 录屏 / 复盘用） |
+| **原神弹琴** | 三行二十一键曲库、MIDI / 简谱导入、内容级去重与自动演奏（F4 重播 · F9 / ESC 停止） |
+| **全局设置** | 界面语言与字体、执行精度、时间轴模式、录制化简管线、快捷键及输入后端，支持配置导入/导出 |
 | **系统控制台** | 实时查看执行日志、编译校验提示与异常诊断信息 |
+
+> [!TIP]
+> **文档**：仓库提供结构化 Markdown 文档集 [docs/README.md](docs/README.md) 及独立离线静态文档站 [docs/index.html](docs/index.html)（含自动从 `assets/*.json` 同步的节点、参数与键位参考）。
+
+---
+
+## 原神弹琴（MIDI / 简谱自动演奏）
+
+面向《原神》风物之诗琴等「三行二十一键」乐器：把 MIDI 或数字简谱解析成琴键时间轴，按 BPM 精确发送 `Q W E R T Y U / A S D F G H J / Z X C V B N M`。
+
+### 键位
+
+| 音区 | 按键 | 唱名 |
+| --- | --- | --- |
+| 高音 | `Q W E R T Y U` | do re mi fa so la ti |
+| 中音 | `A S D F G H J` | do re mi fa so la ti |
+| 低音 | `Z X C V B N M` | do re mi fa so la ti |
+
+简谱里的 `1`–`7` 默认中音区，`>1` / `1'` 升八度，`<1` / `1,` 降八度，`:时值`、`.` 附点、`-` 延长、`0` 休止、`[1 3 5]` 和弦。
+
+### 曲库与内容去重
+
+- 导入的 MIDI / 简谱会保存到程序目录的 `songs/`，演奏设置保存在 `webui_lyre.json`。首次启动后可以导入自己的曲谱。
+- 曲库根据时间与音高去重。可在「原神弹琴」页扫描重复项并清理。
+
+### 演奏
+
+1. 先在游戏里**打开乐器界面**并保持默认键位；否则 `Q/E/R` 会触发角色技能。
+2. 「原神弹琴」页选择曲目 → 调整 BPM（默认跟随曲目）、整体八度、按键保持、倒计时、循环与「仅检测游戏窗口」。
+3. 点「开始演奏」后立刻切回游戏；倒计时结束开始弹奏，进度、当前和弦与日志实时刷新。
+4. 游戏前台时 `F4` 重播上次曲目，`F9` / `ESC` 立即停止并抬起所有按键；中途切出窗口不会自动停，但按键会发到当前前台窗口。
+
+> [!NOTE]
+> - 支持 `.mid` / `.midi` / `.txt` 简谱；MusicXML（`.xml` / `.mxl`）请先用 MuseScore 等导出 MIDI。
+> - MIDI 会跳过通道 10 打击乐，黑键就近吸附白键，整体自动移调进 21 键音域，同时音按 30ms 窗口合并成和弦。
+> - 游戏以管理员身份运行时，本程序也需管理员权限；独占全屏下请改为无边框窗口。
+> - 演奏基于 `SendInput`（与宏共用输入后端），请只用于乐器演奏。
+
+## 游戏启动与插件配置
+
+启动页支持显示模式、HDR 与游戏启动联动。插件配置页支持查看版本兼容性、修改 INI 配置、保存预设与管理逻辑帧率配置。详情见 [启动器、插件与切服](docs/guide/launcher-plugins.md)。
+
+## 游戏运行时的性能与稳定（芙芙式托管）
+
+芙芙启动器处理"启动器自己在拖累游戏"这件事时，**不改游戏本体**，只管自己：可调进程优先级、最小化/游玩期间回收工作集（GC + `SetProcessWorkingSetSize(-1,-1)`）、停掉后台视频与定时器、自身 CPU 长时间偏高时提醒。SuperFaye 在 `src/launcher/perf.rs` 里按同样思路实现了一套游戏模式：
+
+| 策略 | 行为 |
+| --- | --- |
+| 游戏检测 | 每 5 秒按进程名/路径检测游戏是否运行（只读进程列表，不注入、不改游戏） |
+| 优先级 | 游戏运行期间把启动器切到设定优先级（默认「低于正常」），游戏退出后恢复「正常」 |
+| 内存回收 | 游戏启动时回收一次；之后每 `memory_trim_minutes` 分钟回收；窗口最小化时额外回收一次；也可点「立即回收内存」 |
+| 磁盘让路 | 目录占用统计改为手动触发（「刷新状态」），扫描线程使用最低优先级；启动、轮询和游戏运行期间都不会自动遍历游戏目录 |
+| 渲染让路 | 主窗口最小化时隐藏 WebView2 表面并回收内存；页面隐藏时暂停 2 秒 / 1 秒的状态轮询 |
+| 自身占用提醒 | 游戏运行中若启动器自身 CPU 连续 5 分钟超过 30%，在系统控制台给出提示（10 分钟冷却） |
+
+这些策略只作用于启动器进程：不会修改游戏内存、不会调整游戏进程优先级/亲和性、不会改计时器分辨率，也不写游戏目录。对应配置项：`performance_mode`、`game_priority`（`idle` / `below_normal` / `normal` / `above_normal` / `high`）、`memory_trim_minutes`（3–60）。
+
+> 想进一步减少游戏内卡顿：把「启动后窗口行为」设为最小化，或在游戏里关掉不需要的键鼠浮层；全局宏监听没有绑定时也可以先关掉，低层键鼠钩子会持续接收输入事件。
 
 ---
 
@@ -109,18 +172,18 @@ flowchart LR
 
 ## 快速开始
 
-### 方式一：直接下载开箱即用版（免配置环境，推荐）
+### 方式一：下载 Windows x64 安装程序
 
-1. 前往仓库的 [Releases 页面](https://github.com/YSER14/SuperFaye-Macro/releases/latest) 下载 `SuperFaye-Macro-win64.zip`。
-2. 解压到任意文件夹后，直接双击 `superfaye-macro.exe` 或 `start.bat` 即可运行（Windows 11 开箱即用；Windows 10 若缺少 WebView2 Runtime，`start.bat` 会自动引导安装）。
-3. 如需桌面图标快捷方式，双击运行 `create-shortcut.bat`，即可在桌面生成带程序图标的 `SuperFaye Macro.lnk`。
+从 [最新 Release](https://github.com/YSER14/SuperFaye-Macro/releases/latest) 下载并双击 **SuperFaye-Macro-v2.0-win64-Setup.exe**。安装程序已包含编译后的主程序与界面资源。系统缺少 WebView2 时，安装程序会联网安装微软官方运行时。
+
+已有 WebView2 的电脑也可以下载 `SuperFaye-Macro-win64.zip`，解压后双击 `superfaye-launcher.exe` 运行。保持解压后的文件结构即可。
 
 ### 方式二：下载源码 ZIP 或克隆仓库
 
 普通用户通过 GitHub 页面点击 **Code → Download ZIP** 下载源码后，**无需提前安装 Rust 或 MinGW**：
 
 - 直接双击 **`start.bat`**：
-  - 若当前目录缺少 `superfaye-macro.exe` 且本机未安装编译环境，脚本会引导从 **GitHub Releases 自动下载预编译程序**（几秒完成、免配置环境直接启动），或选择自动安装编译环境；
+  - 若当前目录缺少 `superfaye-launcher.exe` 且本机未安装编译环境，脚本会引导从 Releases 自动下载预编译程序或选择自动安装编译环境；
   - 若本机已安装 Rust / MinGW 编译环境，则自动编译并启动。
 - 若希望自行配置环境或从源码编译，可先运行 **`setup-env.bat`**（支持 `--check` 仅检查环境状态），它会自动检查并安装 WebView2 Runtime、Rust（`stable-x86_64-pc-windows-gnu`）与 WinLibs MinGW-w64 UCRT64。
 
@@ -129,7 +192,7 @@ flowchart LR
 | 项目 | 要求 |
 | --- | --- |
 | **操作系统** | Windows 10 / Windows 11（64 位） |
-| **桌面运行时** | Microsoft Edge WebView2 Runtime（Windows 11 默认自带；Win10 若缺失可由 `start.bat` / `setup-env.bat` 自动安装，或[前往微软官网安装](https://developer.microsoft.com/microsoft-edge/webview2/)） |
+| **桌面运行时** | Microsoft Edge WebView2 Runtime（安装程序会自动补齐，便携版需要系统已安装） |
 | **源码编译工具链** | 仅源码编译需要：Rust（`stable-x86_64-pc-windows-gnu`，见 [rust-toolchain.toml](rust-toolchain.toml)）+ WinLibs / MinGW-w64 UCRT64 工具链（可运行 `setup-env.bat` 一键配置） |
 
 ### 手动编译与命令行工具
@@ -139,13 +202,13 @@ flowchart LR
 setup-env.bat --check
 setup-env.bat
 
-:: 2. 编译 Release 版本，并同步复制 superfaye-macro.exe 与 WebView2Loader.dll 到当前目录
+:: 2. 编译 Release 版本，并同步复制 superfaye-launcher.exe 与 WebView2Loader.dll 到当前目录
 build.bat
 
 :: 3. 启动桌面控制台（自动识别是否已编译）
 start.bat
 
-:: 4. 在桌面创建带程序图标的快捷方式 SuperFaye Macro.lnk
+:: 4. 在桌面创建带程序图标的快捷方式 SuperFaye Launcher.lnk
 create-shortcut.bat
 ```
 
@@ -217,22 +280,24 @@ cargo build --release
   ["md", "left", 0],
   ["mu", "left", 40],
   ["scroll", -3, 20],
+  ["fps", 131, "plugin"],
+  ["outbound", 1100],
   ["loop", 3, [["wait", 100]]],
   ["import", "宏/预设宏/前置动作.json"],
   ["note", "备注文字会保留在编辑器中"]
 ]
 ```
 
-常用指令：`kd`（按下键）、`ku`（松开键）、`md`（按下鼠标）、`mu`（松开鼠标）、`wait`（延时 ms）、`view`（视角相对位移）、`scroll`（滚轮）、`loop`（局部循环）、`import`（嵌套引用）、`note`（说明备注）。
+常用指令：`kd`（按下键）、`ku`（松开键）、`md`（按下鼠标）、`mu`（松开鼠标）、`wait`（延时 ms）、`view`（视角相对位移）、`scroll`（滚轮）、`fps`（切换或切回帧率：`1-10000` / `restore`，对象 `plugin`/`logic`/`both`）、`outbound`（临时阻断游戏出站：`100–60000` ms 或 `restore`）、`loop`（局部循环）、`import`（嵌套引用）、`note`（说明备注）。
 
 </details>
 
 <details id="自动化节点清单">
-<summary><b>🧠 自动化节点清单</b>（9 大分类 · 45 处注册 / 43 个独立节点）</summary>
+<summary><b>🧠 自动化节点清单</b>（10 大分类 · 46 个独立节点）</summary>
 
 <br>
 
-节点规格声明于 [assets/node_catalog.json](assets/node_catalog.json)，并在 `src/automation/registry.rs` 与 `src/automation/handlers.rs` 中注册与执行（其中 `数学运算` 与 `字符串操作` 在 `variable` 与 `utility` 分类中均有入口）：
+节点规格声明于 [assets/node_catalog.json](assets/node_catalog.json)，并在 `src/automation/registry.rs` 与 `src/automation/handlers.rs` 中注册与执行；完整端口与参数表详见自动同步文档 [docs/reference/nodes.md](docs/reference/nodes.md)：
 
 | 分类 | 包含节点 |
 | --- | --- |
@@ -245,6 +310,7 @@ cargo build --release
 | **preset（预设）** | 点击坐标、找图点击、读取数字文本 |
 | **variable（变量）** | 设置变量、数学运算、比较、字符串操作、类型转换 |
 | **utility（工具）** | 数字常量、字符串常量、布尔常量、数学运算、数学函数、逻辑运算、数值比较、字符串操作、条件选择、延迟、坐标书签 |
+| **plugin（插件联动）** | 调用启动器插件 |
 
 </details>
 
@@ -261,6 +327,9 @@ cargo build --release
 ├── setup-env.bat                一键环境检查与自动安装脚本（WebView2 / Rust / WinLibs）
 ├── create-shortcut.bat          一键创建桌面快捷方式（自动同步快捷方式图标）
 ├── .github/workflows/           GitHub Actions 自动测试与 Release 打包工作流
+├── docs/                        文档系统源码（guide/、reference/、architecture/ 及静态站 index.html）
+├── scripts/sync-docs.mjs        从 assets/*.json 自动同步参考手册并生成文档包
+├── songs/                       导入曲谱的默认存储目录（运行时创建）
 ├── assets/
 │   ├── param_defaults.json      全局参数 Schema、字段文档与空白安全默认值
 │   ├── key_catalog.json         键位与扫描码目录
@@ -273,12 +342,15 @@ cargo build --release
 │   ├── bridge/                  前端 JS ↔ Rust IPC 分发、宏管理、方案与参数存储
 │   ├── engine/                  全局热键钩子、坐标系、自适应补偿与 SendInput/Interception
 │   ├── executor/                宏编译优化、多方案调度与防卡键停止器
-│   ├── macro_io/                带注释宏解析、宏树扫描与 XMBC 反向编译
+│   ├── launcher/                游戏启动、插件配置、切服与性能托管
+│   ├── macro_io/                带注释宏解析、宏树扫描、XMBC 与雷蛇/罗技导入
+│   ├── overlay/                 透明置顶键鼠浮层配置与状态泵
 │   ├── recorder/                3D 轨迹+动作双轨录制与 RDP/意图化简工具
+│   ├── lyre/                    原神弹琴：MIDI 解析、21 键映射、曲库去重与演奏线程
 │   ├── automation/              节点图编译校验、执行引擎、取色/模板匹配/WinRT OCR
 │   ├── assistant/               AI 接口管理（SSRF/TLS 校验）、沙箱工具、草稿与 SQLite 历史
 │   └── release_safety_tests.rs  发布安全回归测试集
-└── webui/                       全离线控制台与节点图编辑器前端资源（含本地 Font Awesome 6.5.0 及程序/快捷方式图标 `assets/`）
+└── webui/                       全离线控制台与节点编辑器前端资源
 ```
 
 </details>
@@ -296,7 +368,7 @@ cargo build --release
 
 ## 测试
 
-项目共内置 **247 项单元测试**（基于合成数据与临时隔离目录运行，不依赖真实宏文件或外部网络）：
+项目共内置 **330+ 项单元测试**（基于合成数据与临时隔离目录运行，不依赖真实宏文件或外部网络）：
 
 ```powershell
 cargo test

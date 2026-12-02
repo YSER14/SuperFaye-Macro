@@ -1,5 +1,5 @@
 import { state } from '../core/state.js';
-import { q } from '../core/dom.js';
+import { q, showToast } from '../core/dom.js';
 import { parseNumber, parseLoopCount, pathKey, getRecoverableActionFromNoteText } from './action-model.js';
 import { setSelectedLine, getActionAtPath } from './action-ops.js';
 import { getDefaultForType, getActionFormUi, updateActionFormUiForType, fillActionEditorByAction, buildActionFromInputs } from './action-form.js';
@@ -27,6 +27,13 @@ export function getInlineEditorValues(action) {
   }
   if (cmd === 'wait') {
     return { type: cmd, arg1: String(Math.max(0, parseNumber(action[1], 50))), arg2: '' };
+  }
+  if (cmd === 'fps') {
+    const defaultTarget = String(action[1] ?? '').trim().toLowerCase() === 'restore' ? 'both' : 'plugin';
+    return { type: cmd, arg1: String(action[1] ?? '131'), arg2: String(action[2] ?? defaultTarget) };
+  }
+  if (cmd === 'outbound') {
+    return { type: cmd, arg1: String(action[1] ?? '1100'), arg2: '' };
   }
   if (cmd === 'loop') {
     return { type: cmd, arg1: String(parseLoopCount(action[1])), arg2: '' };
@@ -153,9 +160,14 @@ export function appendInlineEditorRow(list, line, lineKey, callbacks) {
   btnApply.addEventListener('click', (e) => {
     e.stopPropagation();
     applyToMainForm();
-    updateCurrentActionFromEditor({ silent: true });
-    state.inlineEditingPathKey = lineKey;
-    renderActionList();
+    updateCurrentActionFromEditor({ silent: true })
+      .then((ok) => {
+        if (ok !== false) {
+          state.inlineEditingPathKey = lineKey;
+          renderActionList();
+        }
+      })
+      .catch((err) => showToast(err.message));
   });
 
   editorLi.addEventListener('click', (e) => {

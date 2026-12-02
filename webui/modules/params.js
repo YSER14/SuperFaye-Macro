@@ -7,7 +7,8 @@ import { openConfirmDialog } from './core/dialog.js';
 import { normalizeParamTextValue } from './core/text.js';
 import { enumLabel } from './core/enum-labels.js';
 import { RECOMMENDED_RANDOM_DELAY_RULES, HIDE_DEFAULT_FIELD_IDS } from './core/constants.js';
-import { PARAM_GROUPS, plainFor } from './core/param-plain.js';
+import { getLocalizedParamGroups, plainFor } from './core/param-plain.js';
+import { onLanguageChange, tr } from './core/i18n.js';
 
 const VIEW_KEY = 'macrodriver-param-view';
 const TECH_KEY = 'macrodriver-param-tech';
@@ -71,10 +72,10 @@ function el(tag, className, text) {
 }
 
 function formatValue(field, value) {
-  if (field.type === 'bool') return value ? '开' : '关';
+  if (field.type === 'bool') return tr(value ? '开' : '关');
   if (Array.isArray(field.options) && field.options.length) return enumLabel(value);
   const text = normalizeParamTextValue(value);
-  return text === '' ? '（空）' : text;
+  return text === '' ? tr('（空）') : text;
 }
 
 function normalizeForCompare(field, value) {
@@ -119,7 +120,7 @@ export async function renderGlobalParams() {
   if (nav) nav.innerHTML = '';
 
   const groups = new Map();
-  PARAM_GROUPS.forEach((group) => groups.set(group.id, { ...group, items: [] }));
+  getLocalizedParamGroups(NAV_SHORT_TITLES).forEach((group) => groups.set(group.id, { ...group, items: [] }));
 
   let order = 0;
   Object.entries(data.sections || {}).forEach(([section, sectionData]) => {
@@ -141,7 +142,7 @@ export async function renderGlobalParams() {
   });
 
   if (configPathEl) {
-    configPathEl.textContent = `配置文件：${data.config_path || '未知'}`;
+    configPathEl.textContent = tr('配置文件：{path}', { path: data.config_path || tr('未知') });
   }
 
   groups.forEach((group) => {
@@ -161,7 +162,7 @@ export async function renderGlobalParams() {
       btn.className = 'param-nav-btn';
       btn.dataset.groupId = group.id;
 
-      const label = el('span', 'param-nav-label', NAV_SHORT_TITLES[group.id] || group.title);
+      const label = el('span', 'param-nav-label', group.navTitle || group.title);
       const badge = el('span', 'param-nav-badge', String(group.items.length));
       btn.append(label, badge);
 
@@ -191,7 +192,7 @@ function renderGroup(group) {
   const head = el('summary', 'param-group-head');
   head.appendChild(el('span', 'param-group-caret'));
   head.appendChild(el('span', 'param-group-title', group.title));
-  const count = el('span', 'param-group-count', `${group.items.length} 项`);
+  const count = el('span', 'param-group-count', tr('{count} 项', { count: group.items.length }));
   head.appendChild(count);
   card.appendChild(head);
 
@@ -218,24 +219,24 @@ function renderRow({ field, plain, section, sectionTitle }) {
   titleLine.appendChild(el('span', 'param-title', plain.title));
 
   const tech = el('span', 'param-tech', field.label);
-  tech.title = `技术名称：${field.label}`;
+  tech.title = tr('技术名称：{label}', { label: field.label });
   titleLine.appendChild(tech);
 
-  const tierTag = el('span', 'param-tier-tag', TIER_TEXT[field.tier || 'basic']);
+  const tierTag = el('span', 'param-tier-tag', tr(TIER_TEXT[field.tier || 'basic']));
   tierTag.dataset.tier = field.tier || 'basic';
   if (field.tier && field.tier !== 'basic') titleLine.appendChild(tierTag);
 
-  titleLine.appendChild(el('span', 'param-changed', '已改'));
+  titleLine.appendChild(el('span', 'param-changed', tr('已改')));
   if (!HIDE_DEFAULT_FIELD_IDS.has(field.field_id)) {
-    const orig = el('span', 'param-orig', `默认 ${formatValue(field, field.default)}`);
-    orig.title = '出厂默认值，方便对照';
+    const orig = el('span', 'param-orig', tr('默认 {value}', { value: formatValue(field, field.default) }));
+    orig.title = tr('出厂默认值，方便对照');
     titleLine.appendChild(orig);
   }
   textWrap.appendChild(titleLine);
 
   if (plain.plain) textWrap.appendChild(el('p', 'param-plain', plain.plain));
   if (plain.warn) textWrap.appendChild(el('p', 'param-warn', plain.warn));
-  if (field.hint) textWrap.appendChild(el('p', 'param-hint', field.hint));
+  if (plain.hint || field.hint) textWrap.appendChild(el('p', 'param-hint', plain.hint || field.hint));
 
   const lockNote = el('p', 'param-lock-note');
   lockNote.hidden = true;
@@ -276,13 +277,15 @@ function renderRow({ field, plain, section, sectionTitle }) {
       plain.title,
       plain.plain,
       plain.warn,
+      plain.hint,
+      plain.desc,
       field.label,
       field.key,
       field.field_id,
       field.desc,
       field.hint,
       sectionTitle,
-      ...(field.options || []).map((opt) => enumLabel(opt)),
+      ...(field.options || []).flatMap((opt) => [String(opt), enumLabel(opt)]),
     ].join(' ').toLowerCase(),
   });
 
@@ -349,7 +352,7 @@ function assignDataset(input, field, section) {
 
 function buildRecommendTools(input) {
   const tools = el('div', 'param-tools');
-  const btn = el('button', 'ghost-mini', '填入推荐分档');
+  const btn = el('button', 'ghost-mini', tr('填入推荐分档'));
   btn.type = 'button';
   btn.addEventListener('click', () => {
     input.value = JSON.stringify(RECOMMENDED_RANDOM_DELAY_RULES, null, 2);
@@ -361,7 +364,7 @@ function buildRecommendTools(input) {
 
 function buildDetails(field, plain, input) {
   const details = el('details', 'param-more');
-  details.appendChild(el('summary', 'param-more-summary', '技术细节'));
+  details.appendChild(el('summary', 'param-more-summary', tr('技术细节')));
 
   const grid = el('dl', 'param-more-grid');
   const add = (term, valueNode) => {
@@ -374,25 +377,26 @@ function buildDetails(field, plain, input) {
   };
   const code = (text) => el('code', null, text);
 
-  add('技术名称', field.label);
-  add('变量名', code(field.field_id));
+  add(tr('技术名称'), field.label);
+  add(tr('变量名'), code(field.field_id));
   if (!HIDE_DEFAULT_FIELD_IDS.has(field.field_id)) {
-    add('默认值', formatValue(field, field.default));
+    add(tr('默认值'), formatValue(field, field.default));
   }
-  add('类型', TYPE_TEXT[field.type] || field.type);
-  if (field.desc && field.desc !== plain.plain) add('原始说明', field.desc);
-  if (field.recommend) add('建议', field.recommend);
-  if (field.example) add('示例', code(field.example));
+  add(tr('类型'), tr(TYPE_TEXT[field.type] || field.type));
+  const rawDesc = plain.desc || field.desc;
+  if (rawDesc && rawDesc !== plain.plain) add(tr('原始说明'), rawDesc);
+  if (plain.recommend || field.recommend) add(tr('建议'), plain.recommend || field.recommend);
+  if (field.example) add(tr('示例'), code(field.example));
   details.appendChild(grid);
 
   const actions = el('div', 'param-more-actions');
-  const reset = el('button', 'ghost-mini', '填回默认值');
+  const reset = el('button', 'ghost-mini', tr('填回默认值'));
   reset.type = 'button';
-  reset.title = '只改界面里的值，保存后才写入配置';
+  reset.title = tr('只改界面里的值，保存后才写入配置');
   reset.addEventListener('click', () => {
     fillDefault(field, input);
     onControlChanged();
-    showToast(`「${plain.title}」已填回默认值，记得点保存`);
+    showToast(tr('「{title}」已填回默认值，记得点保存', { title: plain.title }));
   });
   actions.appendChild(reset);
   details.appendChild(actions);
@@ -413,7 +417,7 @@ function fillDefault(field, input) {
 
 function updateOptionHint(node, plain, value) {
   const hint = plain.optionHints ? plain.optionHints[String(value)] : '';
-  node.textContent = hint ? `当前选择：${hint}` : '';
+  node.textContent = hint ? tr('当前选择：{hint}', { hint }) : '';
   node.hidden = !hint;
 }
 
@@ -467,7 +471,7 @@ function applyParamDependencies() {
     } else {
       const parent = rows.get(blockedBy);
       const parentTitle = parent ? parent.plain.title : blockedBy;
-      entry.lockNote.textContent = `需要先打开「${parentTitle}」才生效`;
+      entry.lockNote.textContent = tr('需要先打开「{title}」才生效', { title: parentTitle });
       entry.lockNote.hidden = false;
     }
   });
@@ -521,7 +525,7 @@ function applyFilters() {
     const visibleRows = card.querySelectorAll('.param-row:not(.is-filtered)').length;
     card.classList.toggle('is-filtered', visibleRows === 0);
     const countEl = card.querySelector('.param-group-count');
-    if (countEl) countEl.textContent = `${visibleRows} 项`;
+    if (countEl) countEl.textContent = tr('{count} 项', { count: visibleRows });
   });
 
   syncNavBadges();
@@ -532,8 +536,8 @@ function updateSummary(shown) {
   const summary = q('#paramSummary');
   if (!summary) return;
   const changed = refreshRowStates();
-  const parts = [`显示 ${shown}/${totalRows}`];
-  if (changed) parts.push(`${changed} 项已改`);
+  const parts = [tr('显示 {shown}/{total}', { shown, total: totalRows })];
+  if (changed) parts.push(tr('{count} 项已改', { count: changed }));
   summary.textContent = parts.join(' · ');
   summary.classList.toggle('has-changed', changed > 0);
 }
@@ -569,16 +573,16 @@ async function saveGlobalParams() {
     if (text.startsWith('[') || text.startsWith('{')) {
       const parsed = JSON.parse(text);
       if (type === 'json' && (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))) {
-        throw new Error('这一项需要 JSON 对象');
+        throw new Error(tr('这一项需要 JSON 对象'));
       }
       if ((type === 'list' || type === 'set') && !Array.isArray(parsed)) {
-        throw new Error('这一项需要 JSON 数组');
+        throw new Error(tr('这一项需要 JSON 数组'));
       }
       return parsed;
     }
 
     if (type === 'json') {
-      throw new Error('这一项请写成 {"key": "value"} 这样的对象');
+      throw new Error(tr('这一项请写成 {"key": "value"} 这样的对象'));
     }
 
     return text.split(',').map((s) => s.trim()).filter(Boolean);
@@ -593,13 +597,13 @@ async function saveGlobalParams() {
     if (type === 'int') {
       if (!text) return Number.parseInt(currentValue, 10) || 0;
       const value = Number.parseInt(text, 10);
-      if (!Number.isFinite(value)) throw new Error('需要填整数');
+      if (!Number.isFinite(value)) throw new Error(tr('需要填整数'));
       return value;
     }
     if (type === 'float') {
       if (!text) return Number(currentValue) || 0;
       const value = Number(text);
-      if (!Number.isFinite(value)) throw new Error('需要填数字');
+      if (!Number.isFinite(value)) throw new Error(tr('需要填数字'));
       return value;
     }
     if (type === 'list') return parseStructured(text, 'list');
@@ -619,13 +623,13 @@ async function saveGlobalParams() {
     } catch (err) {
       const entry = rows.get(input.dataset.fieldId);
       const label = entry ? entry.plain.title : input.dataset.paramLabel || key;
-      throw new Error(`「${label}」填得不对：${err.message}`);
+      throw new Error(tr('「{label}」填得不对：{message}', { label, message: err.message }));
     }
   });
 
   await apiCall('update_global_params', payload);
   await renderGlobalParams();
-  showToast('设置已保存并写入配置文件');
+  showToast(tr('设置已保存并写入配置文件'));
 
   try {
     if (payload.automation_editor) {
@@ -651,38 +655,38 @@ async function importGlobalParams() {
   const selected = await apiCall('choose_param_import_file');
   if (selected.canceled) return;
   const ok = await openConfirmDialog({
-    title: '导入设置',
-    description: '导入会覆盖当前全部全局设置，确定继续？',
+    title: tr('导入设置'),
+    description: tr('导入会覆盖当前全部全局设置，确定继续？'),
     detail: selected.path,
-    confirmText: '确认覆盖导入',
+    confirmText: tr('确认覆盖导入'),
     danger: true,
   });
   if (!ok) return;
 
   await apiCall('import_global_params', selected.path);
   await renderGlobalParams();
-  showToast('设置已导入');
+  showToast(tr('设置已导入'));
 }
 
 async function exportGlobalParams() {
   const selected = await apiCall('choose_param_export_file');
   if (selected.canceled) return;
   const ret = await apiCall('export_global_params', selected.path);
-  showToast(`设置已导出：${ret.path}`);
+  showToast(tr('设置已导出：{path}', { path: ret.path }));
 }
 
 async function resetGlobalParamsToDefault() {
   const ok = await openConfirmDialog({
-    title: '恢复出厂默认设置',
-    description: '所有参数将恢复为默认值并覆盖当前配置文件，操作不可撤销。',
-    confirmText: '恢复默认',
+    title: tr('恢复出厂默认设置'),
+    description: tr('所有参数将恢复为默认值并覆盖当前配置文件，操作不可撤销。'),
+    confirmText: tr('恢复默认'),
     danger: true,
   });
   if (!ok) return;
 
   await apiCall('reset_global_params_to_default');
   await renderGlobalParams();
-  showToast('已恢复默认设置');
+  showToast(tr('已恢复默认设置'));
 }
 
 export function bindParamsActions() {
@@ -694,7 +698,7 @@ export function bindParamsActions() {
 
   on('#btnReloadParams', 'click', () => {
     renderGlobalParams()
-      .then(() => showToast('设置已刷新'))
+      .then(() => showToast(tr('设置已刷新')))
       .catch((err) => showToast(err.message));
   });
 
@@ -740,5 +744,11 @@ export function bindParamsActions() {
     writeStored(ONLY_CHANGED_KEY, filters.onlyChanged ? '1' : '0');
     refreshRowStates();
     applyFilters();
+  });
+
+  onLanguageChange(() => {
+    if (rows.size > 0 || state.currentTab === 'params') {
+      void renderGlobalParams().catch(() => {});
+    }
   });
 }

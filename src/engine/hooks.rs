@@ -9,7 +9,8 @@ use parking_lot::{Condvar, Mutex};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
-    GetCurrentThread, GetCurrentThreadId, SetThreadAffinityMask,
+    GetCurrentThread, GetCurrentThreadId, GetThreadPriority, SetThreadAffinityMask,
+    SetThreadPriority, THREAD_PRIORITY_NORMAL,
 };
 use windows::Win32::UI::Input::{
     GetRawInputData, HRAWINPUT, MOUSE_MOVE_ABSOLUTE, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
@@ -401,6 +402,14 @@ impl GlobalHookHub {
                 });
                 apply_hook_thread_affinity();
                 unsafe {
+                    // The launcher lowers its process priority while a game runs
+                    // (performance mode). Keep the hook thread at least Normal so
+                    // input observation does not lag behind the game.
+                    if GetThreadPriority(GetCurrentThread()) < THREAD_PRIORITY_NORMAL.0 {
+                        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+                    }
+                }
+                unsafe {
                     // Force creation of the Win32 thread message queue before publishing thread_id,
                     // so PostThreadMessageW(WM_QUIT) from stop_locked can never be lost in a race.
                     let mut init_msg = MSG::default();
@@ -631,7 +640,7 @@ unsafe fn setup_raw_input_mouse_window() -> HWND {
         return HWND::default();
     };
     let hinst = HINSTANCE(hmod.0);
-    let cls_name = w!("SuperFayeMacroRawInputSink");
+    let cls_name = w!("SuperFayeLauncherRawInputSink");
     let wc = WNDCLASSEXW {
         cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
         lpfnWndProc: Some(raw_input_wnd_proc),

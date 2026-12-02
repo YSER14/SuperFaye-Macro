@@ -261,6 +261,12 @@
         "tier": "basic",
         "hint": "2.0=两倍速"
       },
+      "ENABLE_CRYO_DETECTION": {
+        "type": "bool",
+        "label": "冰附着识别",
+        "tier": "basic",
+        "hint": "原神位于前台时检测血条旁的雪花，确认冰附着后按 0.85 倍节奏播放宏。"
+      },
       "ENABLE_RUNTIME_RANDOM_OFFSET": {
         "type": "bool",
         "label": "启用运行时随机延迟",

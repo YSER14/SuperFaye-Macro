@@ -8,6 +8,7 @@ import { MacroUtils } from './macro-utils.js';
 import { renderMacroTreeList } from '../macro-tree.js';
 import { installErrorLogging } from '../core/error-log.js';
 import { bindGraphAssistant } from './assistant.js';
+import { initI18n } from '../core/i18n.js';
 
 installErrorLogging('automation');
 
@@ -1609,6 +1610,11 @@ function runPreview(defKey, nodeId) {
 
 function initEditor() {
   var cvArea = document.getElementById('cv-area');
+
+  // 与主控台共用同一份语言偏好：initI18n 会读 localStorage 并监听宿主的语言切换消息。
+  initI18n().catch(function (err) {
+    console.warn('[自动化编辑器] 界面语言初始化失败：', err);
+  });
 
   AutomationCore.init(cvArea);
 

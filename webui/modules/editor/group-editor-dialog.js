@@ -454,9 +454,9 @@ export function openGroupNameDialog(options = {}) {
 
   return new Promise((resolve) => {
     const ui = mountDialog({
-      title: '新建宏组',
-      describe: '宏组只是编辑期的抽屉：存盘时会自动摊平成真实的动作，不影响宏文件格式。',
-      submitText: '建组',
+      title: options.title || '新建宏组',
+      describe: options.describe ?? '宏组只是编辑期的抽屉：存盘时会自动摊平成真实的动作，不影响宏文件格式。',
+      submitText: options.submitText || '建组',
       onCancel: () => resolve(null),
     });
 

@@ -5,6 +5,7 @@ var _portNameMap = {
         done: '完成', true: '是', false: '否', cond: '条件',
         trigger: '触发', timeout: '超时', completed: '完成',
         interrupted: '中断', match: '匹配', no: '不匹配',
+        failed: '失败', enabled: '已启用', error: '错误信息',
         result: '结果', val: '值', met: '满足', pass: '通过', fail: '失败',
         x: 'X', y: 'Y', w: '宽', h: '高', dx: '水平位移', dy: '垂直位移',
         A: 'A', B: 'B', str: '字符串',

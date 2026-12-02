@@ -49,6 +49,7 @@ pub fn collect_macro_files(paths: &AppPaths, query: &str) -> Vec<Value> {
 
         out.push(json!({
             "path": rel,
+            "abs_path": display_abs_path(&p),
             "name": name,
             "folder": folder,
             "size": size,
@@ -100,13 +101,20 @@ fn walk_json_files_inner(dir: &Path, out: &mut Vec<PathBuf>, seen: &mut HashSet<
 
 pub fn list_macros(paths: &AppPaths, query: &str) -> Value {
     let items = collect_macro_files(paths, query);
-    ok_fields([("items", Value::Array(items))])
+    ok_fields([
+        ("items", Value::Array(items)),
+        ("macros_dir", json!(display_abs_path(&paths.macros_dir))),
+    ])
 }
 
 pub fn list_macro_tree(paths: &AppPaths, query: &str) -> Value {
     let items = collect_macro_files(paths, query);
     let tree = build_macro_tree(&items);
-    ok_fields([("items", Value::Array(items)), ("tree", tree)])
+    ok_fields([
+        ("items", Value::Array(items)),
+        ("tree", tree),
+        ("macros_dir", json!(display_abs_path(&paths.macros_dir))),
+    ])
 }
 
 pub fn read_macro(paths: &AppPaths, rel_path: &str) -> Value {
@@ -120,6 +128,7 @@ pub fn read_macro(paths: &AppPaths, rel_path: &str) -> Value {
     match read_macro_file(&abs) {
         Ok(rows) => ok_fields([
             ("path", json!(paths.to_rel_slash(&abs))),
+            ("abs_path", json!(display_abs_path(&abs))),
             ("rows", Value::Array(rows)),
         ]),
         Err(err) => err_detail("读取宏失败", err),
@@ -138,6 +147,7 @@ pub fn save_macro(paths: &AppPaths, rel_path: &str, rows_val: Option<&Value>) ->
     match write_text_atomic(&abs, &formatted) {
         Ok(()) => ok_fields([
             ("path", json!(paths.to_rel_slash(&abs))),
+            ("abs_path", json!(display_abs_path(&abs))),
             ("count", json!(rows.len())),
         ]),
         Err(err) => err_detail("保存宏失败", err),
@@ -174,6 +184,7 @@ pub fn create_macro(paths: &AppPaths, folder_rel: &str, file_name: &str) -> Valu
     }
     ok_fields([
         ("path", json!(paths.to_rel_slash(&abs))),
+        ("abs_path", json!(display_abs_path(&abs))),
         ("rows", json!([])),
     ])
 }
@@ -219,7 +230,11 @@ pub fn rename_macro(
         std::fs::rename(&old_abs, &new_abs)
     });
     match updated {
-        Ok(warning) => ok_fields([("path", json!(new_key)), ("warning", json!(warning))]),
+        Ok(warning) => ok_fields([
+            ("path", json!(new_key)),
+            ("abs_path", json!(display_abs_path(&new_abs))),
+            ("warning", json!(warning)),
+        ]),
         Err(err) => err_detail("重命名失败", err),
     }
 }
@@ -311,6 +326,7 @@ pub fn import_macros_from_folder(paths: &AppPaths, folder_path: &str) -> Value {
 }
 
 pub fn list_bindings(
+    paths: &AppPaths,
     config: &ConfigStore,
     executor: Option<&crate::executor::manager::ExecutorManager>,
 ) -> Value {
@@ -327,6 +343,20 @@ pub fn list_bindings(
         let macro_paths = normalize_binding_paths(raw);
         if macro_paths.is_empty() {
             continue;
+        }
+        let mut macro_abs_paths = Vec::with_capacity(macro_paths.len());
+        let mut macro_exists = Vec::with_capacity(macro_paths.len());
+        for rel in &macro_paths {
+            match resolve_macro_path(paths, rel) {
+                Ok(abs) => {
+                    macro_exists.push(abs.is_file());
+                    macro_abs_paths.push(display_abs_path(&abs));
+                }
+                Err(_) => {
+                    macro_exists.push(false);
+                    macro_abs_paths.push(rel.clone());
+                }
+            }
         }
         let rt = runtime.get(&trigger).and_then(|v| v.as_object());
         let repeat = rt
@@ -345,7 +375,10 @@ pub fn list_bindings(
         rows.push(json!({
             "trigger": trigger,
             "macro_path": macro_paths[0],
+            "macro_abs_path": macro_abs_paths[0],
             "macro_paths": macro_paths,
+            "macro_abs_paths": macro_abs_paths,
+            "macro_exists": macro_exists,
             "macro_count": macro_paths.len(),
             "repeat": repeat,
             "running_press_mode": mode,
@@ -427,6 +460,7 @@ pub fn bind_macro(
             ("warning", json!(warning)),
             ("trigger", json!(key)),
             ("macro_path", json!(macro_path)),
+            ("macro_abs_path", json!(display_abs_path(&abs))),
             ("macro_paths", json!(new_paths)),
             ("macro_count", json!(new_paths.len())),
             ("repeat", json!(repeat_clamped)),
@@ -533,6 +567,124 @@ fn resolve_macro_path(paths: &AppPaths, rel_path: &str) -> Result<PathBuf, Strin
     paths.resolve_macro_json(rel_path)
 }
 
+fn display_abs_path(path: &Path) -> String {
+    let resolved = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let raw = resolved.to_string_lossy();
+    #[cfg(windows)]
+    {
+        let stripped = if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{unc}")
+        } else {
+            raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string()
+        };
+        stripped.replace('/', "\\")
+    }
+    #[cfg(not(windows))]
+    {
+        raw.into_owned()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RevealTarget {
+    Directory(PathBuf),
+    File(PathBuf),
+}
+
+fn resolve_reveal_target(paths: &AppPaths, rel_path: &str) -> Result<RevealTarget, String> {
+    let trimmed = rel_path.trim();
+    if trimmed.is_empty() {
+        AppPaths::ensure_not_reparse(&paths.macros_dir)?;
+        if !paths.macros_dir.is_dir() {
+            return Err("宏根目录不存在".to_string());
+        }
+        return Ok(RevealTarget::Directory(paths.macros_dir.clone()));
+    }
+    let abs = resolve_macro_path(paths, trimmed)?;
+    if !abs.is_file() {
+        return Err("宏文件不存在".to_string());
+    }
+    Ok(RevealTarget::File(abs))
+}
+
+#[cfg(windows)]
+fn open_reveal_target(target: &RevealTarget) -> Result<(), String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
+    use windows::Win32::UI::Shell::{
+        SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::{PCWSTR, w};
+
+    fn to_wide(s: &OsStr) -> Vec<u16> {
+        s.encode_wide().chain(Some(0)).collect()
+    }
+
+    let (file_str, params_opt) = match target {
+        RevealTarget::Directory(dir) => (display_abs_path(dir), None),
+        RevealTarget::File(file) => {
+            let abs_str = display_abs_path(file);
+            if abs_str.contains('"') || abs_str.chars().any(|c| (c as u32) < 0x20) {
+                return Err("路径包含非法字符".to_string());
+            }
+            ("explorer.exe".to_string(), Some(format!("/select,\"{abs_str}\"")))
+        }
+    };
+
+    let file_w = to_wide(OsStr::new(&file_str));
+    let params_w = params_opt.as_ref().map(|p| to_wide(OsStr::new(p)));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: w!("open"),
+        lpFile: PCWSTR(file_w.as_ptr()),
+        lpParameters: params_w
+            .as_ref()
+            .map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe {
+        let initialized =
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
+        let res = ShellExecuteExW(&mut info);
+        if initialized {
+            CoUninitialize();
+        }
+        res.map_err(|e| format!("打开资源管理器失败: {e}"))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn open_reveal_target(_target: &RevealTarget) -> Result<(), String> {
+    Err("当前平台不支持在资源管理器中定位文件".to_string())
+}
+
+pub fn reveal_macro_file(paths: &AppPaths, rel_path: &str) -> Value {
+    let target = match resolve_reveal_target(paths, rel_path) {
+        Ok(t) => t,
+        Err(err) => return err_msg(err),
+    };
+    if let Err(err) = open_reveal_target(&target) {
+        return err_msg(err);
+    }
+    match target {
+        RevealTarget::Directory(dir) => ok_fields([
+            ("path", json!("宏")),
+            ("abs_path", json!(display_abs_path(&dir))),
+        ]),
+        RevealTarget::File(file) => ok_fields([
+            ("path", json!(paths.to_rel_slash(&file))),
+            ("abs_path", json!(display_abs_path(&file))),
+        ]),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -567,13 +719,45 @@ mod tests {
 
         let res = list_macro_tree(&p, "");
         assert_eq!(res["ok"], true);
+        assert_eq!(res["macros_dir"], display_abs_path(&p.macros_dir));
         let items = res["items"].as_array().unwrap();
         assert!(!items.is_empty());
+        let expected_abs = display_abs_path(&macros_dir.join("demo.json"));
+        assert_eq!(items[0]["abs_path"], expected_abs);
+        assert_eq!(
+            res["tree"]["folders"][0]["folders"][0]["files"][0]["abs_path"],
+            expected_abs
+        );
+
         let read_res = read_macro(&p, "宏/预设宏/demo.json");
         assert_eq!(read_res["ok"], true);
+        assert_eq!(read_res["abs_path"], expected_abs);
         assert!(read_res["rows"].is_array());
         let escape_res = read_macro(&p, "../secret.json");
         assert_ne!(escape_res["ok"], true);
+
+        let cfg = ConfigStore::load_or_default(&p.param_config_path);
+        let schemes = SchemeManager::load_or_init(&p.schemes_path, &cfg);
+        let bound = bind_macro(&p, &cfg, &schemes, "f6", "宏/预设宏/demo.json", 1, "normal");
+        assert_eq!(bound["ok"], true);
+        assert_eq!(bound["macro_abs_path"], expected_abs);
+        let listed_bindings = list_bindings(&p, &cfg, None);
+        assert_eq!(listed_bindings["ok"], true);
+        assert_eq!(listed_bindings["items"][0]["macro_abs_path"], expected_abs);
+        assert_eq!(listed_bindings["items"][0]["macro_abs_paths"], json!([expected_abs]));
+        assert_eq!(listed_bindings["items"][0]["macro_exists"], json!([true]));
+
+        assert_eq!(
+            resolve_reveal_target(&p, ""),
+            Ok(RevealTarget::Directory(p.macros_dir.clone()))
+        );
+        assert!(matches!(
+            resolve_reveal_target(&p, "宏/预设宏/demo.json"),
+            Ok(RevealTarget::File(path)) if path == macros_dir.join("demo.json")
+        ));
+        assert!(resolve_reveal_target(&p, "../secret.json").is_err());
+        assert!(resolve_reveal_target(&p, "宏/预设宏/missing.json").is_err());
+
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

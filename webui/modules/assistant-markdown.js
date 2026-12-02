@@ -75,7 +75,7 @@ function isBorder(ch) {
   return ch === ' ' || ch === '　' || ch === '\n' || ch === '\t';
 }
 
-export function parseInline(text, depth = 0) {
+export function parseInline(text, depth = 0, options = null) {
   const source = String(text ?? '');
   const tokens = [];
   let buffer = '';
@@ -116,7 +116,7 @@ export function parseInline(text, depth = 0) {
         if (!source.startsWith(marker, i)) continue;
         const end = source.indexOf(marker, i + marker.length);
         if (end > i + marker.length && !isBorder(source[i + marker.length])) {
-          push({ t: kind, v: parseInline(source.slice(i + marker.length, end), depth + 1) });
+          push({ t: kind, v: parseInline(source.slice(i + marker.length, end), depth + 1, options) });
           i = end + marker.length;
         } else {
           buffer += marker; // 未闭合的标记按字面文本处理
@@ -129,10 +129,15 @@ export function parseInline(text, depth = 0) {
       if (source[i] === '[') {
         const match = /^\[([^\]\n]*)\]\(([^()\s]+)\)/.exec(source.slice(i));
         if (match) {
-          const href = safeHref(match[2]);
-          push(href
-            ? { t: 'link', href, v: parseInline(match[1], depth + 1) }
-            : { t: 'text', v: match[1] || match[2] });
+          const resolved = options?.resolveLink ? options.resolveLink(match[2]) : null;
+          if (resolved) {
+            push({ t: 'doclink', resolved, v: parseInline(match[1], depth + 1, options) });
+          } else {
+            const href = safeHref(match[2]);
+            push(href
+              ? { t: 'link', href, v: parseInline(match[1], depth + 1, options) }
+              : { t: 'text', v: match[1] || match[2] });
+          }
           i += match[0].length;
           continue;
         }
@@ -141,7 +146,7 @@ export function parseInline(text, depth = 0) {
       if (canEmphasize && !isBorder(source[i + 1] || '')) {
         const end = source.indexOf(ch, i + 1);
         if (end > i + 1 && source[end - 1] !== ' ' && !/[0-9]/.test(source[i - 1] || '')) {
-          push({ t: 'em', v: parseInline(source.slice(i + 1, end), depth + 1) });
+          push({ t: 'em', v: parseInline(source.slice(i + 1, end), depth + 1, options) });
           i = end + 1;
           continue;
         }
@@ -165,7 +170,7 @@ export function parseInline(text, depth = 0) {
   return tokens;
 }
 
-function renderInline(tokens) {
+function renderInline(tokens, options = null) {
   const fragment = document.createDocumentFragment();
   for (const token of tokens) {
     switch (token.t) {
@@ -180,25 +185,25 @@ function renderInline(tokens) {
         break;
       case 'strong': {
         const node = el('strong');
-        node.append(renderInline(token.v));
+        node.append(renderInline(token.v, options));
         fragment.append(node);
         break;
       }
       case 'em': {
         const node = el('em');
-        node.append(renderInline(token.v));
+        node.append(renderInline(token.v, options));
         fragment.append(node);
         break;
       }
       case 'del': {
         const node = el('del');
-        node.append(renderInline(token.v));
+        node.append(renderInline(token.v, options));
         fragment.append(node);
         break;
       }
       case 'mark': {
         const node = el('mark', 'ai-rich-mark');
-        node.append(renderInline(token.v));
+        node.append(renderInline(token.v, options));
         fragment.append(node);
         break;
       }
@@ -207,7 +212,18 @@ function renderInline(tokens) {
         node.href = token.href;
         node.target = '_blank';
         node.rel = 'noreferrer noopener';
-        node.append(renderInline(token.v));
+        node.append(renderInline(token.v, options));
+        fragment.append(node);
+        break;
+      }
+      case 'doclink': {
+        const node = el('a', 'ai-rich-link doc-internal-link');
+        node.href = `#${token.resolved.docId || ''}`;
+        node.addEventListener('click', (e) => {
+          e.preventDefault();
+          options?.onDocLink?.(token.resolved);
+        });
+        node.append(renderInline(token.v, options));
         fragment.append(node);
         break;
       }
@@ -218,21 +234,21 @@ function renderInline(tokens) {
   return fragment;
 }
 
-function inlineNodes(value) {
+function inlineNodes(value, options = null) {
   const fragment = document.createDocumentFragment();
   const text = String(value ?? '').split('\n').map((part) => part.trim()).join(' ').trim();
-  fragment.append(renderInline(parseInline(text)));
+  fragment.append(renderInline(parseInline(text, 0, options), options));
   return fragment;
 }
 
 /* ── 块解析 ───────────────────────────────────────────────────────────── */
 
-export function parseRichReply(source, depth = 0) {
+export function parseRichReply(source, depth = 0, options = null) {
   const lines = String(source ?? '').replace(/\r\n?/g, '\n').split('\n');
-  return parseBlocks(lines, depth);
+  return parseBlocks(lines, depth, options);
 }
 
-function parseBlocks(lines, depth = 0) {
+function parseBlocks(lines, depth = 0, options = null) {
   const blocks = [];
   let i = 0;
   while (i < lines.length) {
@@ -250,7 +266,8 @@ function parseBlocks(lines, depth = 0) {
     }
     const heading = HEADING_RE.exec(line);
     if (heading) {
-      blocks.push({ type: 'heading', level: heading[1].length, inlines: parseInline(heading[2].trim()) });
+      const rawHeading = heading[2].trim().replace(/[ \t]+#+[ \t]*$/, '');
+      blocks.push({ type: 'heading', level: heading[1].length, raw: rawHeading, inlines: parseInline(rawHeading, 0, options) });
       i += 1;
       continue;
     }
@@ -260,19 +277,19 @@ function parseBlocks(lines, depth = 0) {
       continue;
     }
     if (ITEM_RE.test(line) && !HR_RE.test(line)) {
-      const list = parseList(lines, i, depth);
+      const list = parseList(lines, i, depth, options);
       blocks.push(list.block);
       i = list.next;
       continue;
     }
     if (QUOTE_RE.test(line)) {
-      const parsed = parseQuote(lines, i, depth);
+      const parsed = parseQuote(lines, i, depth, options);
       blocks.push(parsed.block);
       i = parsed.next;
       continue;
     }
     if (line.includes('|') && isTableSep(lines[i + 1] || '')) {
-      const parsed = parseTable(lines, i);
+      const parsed = parseTable(lines, i, options);
       blocks.push(parsed.block);
       i = parsed.next;
       continue;
@@ -283,9 +300,9 @@ function parseBlocks(lines, depth = 0) {
         ? { type: 'paragraph', inlines: [
             { t: 'strong', v: [{ t: 'text', v: `【${legacy[1]}】` }] },
             { t: 'text', v: ' ' },
-            ...parseInline(legacy[2].trim()),
+            ...parseInline(legacy[2].trim(), 0, options),
           ] }
-        : { type: 'heading', level: 3, inlines: parseInline(legacy[1]) });
+        : { type: 'heading', level: 3, raw: legacy[1], inlines: parseInline(legacy[1], 0, options) });
       i += 1;
       continue;
     }
@@ -297,7 +314,7 @@ function parseBlocks(lines, depth = 0) {
       para.push(current.trim());
       i += 1;
     }
-    blocks.push({ type: 'paragraph', inlines: parseInline(para.join('\n')) });
+    blocks.push({ type: 'paragraph', inlines: parseInline(para.join('\n'), 0, options) });
   }
   return blocks;
 }
@@ -349,7 +366,7 @@ function parseComponentJson(source) {
   }
 }
 
-function parseList(lines, start, depth) {
+function parseList(lines, start, depth, options = null) {
   const first = ITEM_RE.exec(lines[start]);
   const baseIndent = indentOf(first[1]);
   const ordered = /\d/.test(first[2]);
@@ -383,7 +400,8 @@ function parseList(lines, start, depth) {
         }
         const heading = HEADING_RE.exec(line);
         if (heading) {
-          items[items.length - 1].blocks.push({ type: 'heading', level: heading[1].length, inlines: parseInline(heading[2].trim()) });
+          const rawHeading = heading[2].trim();
+          items[items.length - 1].blocks.push({ type: 'heading', level: heading[1].length, raw: rawHeading, inlines: parseInline(rawHeading, 0, options) });
           i += 1;
           continue;
         }
@@ -392,14 +410,14 @@ function parseList(lines, start, depth) {
           para.push(lines[i].trim());
           i += 1;
         }
-        items[items.length - 1].blocks.push({ type: 'paragraph', inlines: parseInline(para.join('\n')) });
+        items[items.length - 1].blocks.push({ type: 'paragraph', inlines: parseInline(para.join('\n'), 0, options) });
         continue;
       }
       break;
     }
     if (indent < baseIndent) break;
     if (indent > baseIndent && depth < MAX_DEPTH) {
-      const nested = parseList(lines, i, depth + 1);
+      const nested = parseList(lines, i, depth + 1, options);
       if (items.length) items[items.length - 1].blocks.push(nested.block);
       else items.push({ checked: null, inlines: [], blocks: [nested.block] });
       i = nested.next;
@@ -408,7 +426,7 @@ function parseList(lines, start, depth) {
     const task = TASK_RE.exec(item[3]);
     items.push({
       checked: task ? task[1].toLowerCase() === 'x' : null,
-      inlines: parseInline(task ? task[2] : item[3]),
+      inlines: parseInline(task ? task[2] : item[3], 0, options),
       blocks: [],
     });
     i += 1;
@@ -416,7 +434,7 @@ function parseList(lines, start, depth) {
   return { block: { type: 'list', ordered, start: startNumber, items }, next: i };
 }
 
-function parseQuote(lines, start, depth) {
+function parseQuote(lines, start, depth, options = null) {
   const body = [];
   let i = start;
   while (i < lines.length) {
@@ -438,49 +456,177 @@ function parseQuote(lines, start, depth) {
     };
   }
   return {
-    block: { type: 'quote', blocks: depth < MAX_DEPTH ? parseBlocks(body, depth + 1) : [{ type: 'paragraph', inlines: parseInline(joined) }] },
+    block: { type: 'quote', blocks: depth < MAX_DEPTH ? parseBlocks(body, depth + 1, options) : [{ type: 'paragraph', inlines: parseInline(joined, 0, options) }] },
     next: i,
   };
 }
 
-function parseTable(lines, start) {
-  const split = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '')
-    .split('|').map((cell) => cell.trim());
-  const header = split(lines[start]);
-  const align = split(lines[start + 1]).map((cell) =>
+function splitTableRow(line) {
+  const cells = [];
+  let cur = '';
+  for (let k = 0; k < line.length; k += 1) {
+    if (line[k] === '\\' && line[k + 1] === '|') {
+      cur += '|';
+      k += 1;
+      continue;
+    }
+    if (line[k] === '|') {
+      cells.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += line[k];
+  }
+  cells.push(cur.trim());
+  if (cells[0] === '') cells.shift();
+  if (cells[cells.length - 1] === '') cells.pop();
+  return cells;
+}
+
+function parseTable(lines, start, options = null) {
+  const header = splitTableRow(lines[start]);
+  const align = splitTableRow(lines[start + 1]).map((cell) =>
     cell.startsWith(':') && cell.endsWith(':') ? 'center'
       : cell.endsWith(':') ? 'right' : cell.startsWith(':') ? 'left' : '');
   const rows = [];
   let i = start + 2;
   while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
-    rows.push(split(lines[i]));
+    rows.push(splitTableRow(lines[i]));
     i += 1;
   }
   return {
-    block: { type: 'table', header: header.map((cell) => parseInline(cell)), align, rows: rows.map((row) => row.map((cell) => parseInline(cell))) },
+    block: {
+      type: 'table',
+      header: header.map((cell) => parseInline(cell, 0, options)),
+      align,
+      rows: rows.map((row) => row.map((cell) => parseInline(cell, 0, options))),
+    },
     next: i,
   };
 }
 
+function slugifyHeadingText(raw, seen) {
+  const cleaned = String(raw ?? '')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/[*_~]+/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '') || 'section';
+  const count = (seen.get(cleaned) || 0) + 1;
+  seen.set(cleaned, count);
+  return count === 1 ? cleaned : `${cleaned}-${count}`;
+}
+
+function parseMermaidDiagram(code) {
+  const lines = String(code ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+  if (!lines.length || !/^(?:flowchart|graph)\s+/i.test(lines[0])) return null;
+  const labels = new Map();
+  const edges = [];
+  const nodeRe = /^([A-Za-z0-9_]+)\s*(?:\["([^"]+)"\]|\[([^\]]+)\]|\(([^)]+)\))?$/;
+  for (const line of lines.slice(1)) {
+    const tokens = [];
+    const arrowRe = /-\.\s*"([^"]+)"\s*\.->|--+>\s*(?:\|([^|]+)\|)?|\.->|--\s*"([^"]+)"\s*-->/g;
+    let last = 0;
+    let m;
+    while ((m = arrowRe.exec(line)) !== null) {
+      tokens.push({ kind: 'node', raw: line.slice(last, m.index).trim() });
+      tokens.push({ kind: 'edge', label: (m[1] || m[2] || m[3] || '').trim() });
+      last = m.index + m[0].length;
+    }
+    if (!tokens.length) continue;
+    tokens.push({ kind: 'node', raw: line.slice(last).trim() });
+    let prevId = null;
+    let pendingLabel = '';
+    for (const tok of tokens) {
+      if (tok.kind === 'edge') {
+        pendingLabel = tok.label;
+      } else {
+        const nm = nodeRe.exec(tok.raw);
+        if (!nm) { prevId = null; continue; }
+        const id = nm[1];
+        const lbl = (nm[2] || nm[3] || nm[4] || '').replace(/<br\s*\/?>/gi, ' · ');
+        if (lbl) labels.set(id, lbl);
+        else if (!labels.has(id)) labels.set(id, id);
+        if (prevId) edges.push({ from: prevId, to: id, label: pendingLabel });
+        prevId = id;
+        pendingLabel = '';
+      }
+    }
+  }
+  return edges.length ? { labels, edges } : null;
+}
+
+function renderMermaidCard(code) {
+  const parsed = parseMermaidDiagram(code);
+  if (!parsed) return null;
+  const card = el('div', 'doc-flow-card');
+  const head = el('div', 'doc-flow-head');
+  head.append(el('span', 'doc-flow-title', '架构 / 流程图'));
+  const toggle = el('button', 'ai-rich-copy', '源码');
+  toggle.type = 'button';
+  head.append(toggle);
+
+  const isLinear = parsed.edges.every((e, idx) =>
+    !e.label && (idx === 0 || parsed.edges[idx - 1].to === e.from)
+  ) && new Set(parsed.edges.map((e) => e.from)).size === parsed.edges.length;
+
+  const body = el('div', isLinear ? 'doc-flow-steps' : 'doc-flow-edges');
+  if (isLinear) {
+    const order = [parsed.edges[0].from, ...parsed.edges.map((e) => e.to)];
+    order.forEach((id, idx) => {
+      if (idx > 0) body.append(el('span', 'doc-flow-arrow', '→'));
+      body.append(el('div', 'doc-flow-node', parsed.labels.get(id) || id));
+    });
+  } else {
+    for (const edge of parsed.edges) {
+      const row = el('div', 'doc-flow-edge-row');
+      row.append(el('span', 'doc-flow-node', parsed.labels.get(edge.from) || edge.from));
+      const arrow = el('span', 'doc-flow-arrow', edge.label ? `─ ${edge.label} →` : '→');
+      row.append(arrow, el('span', 'doc-flow-node', parsed.labels.get(edge.to) || edge.to));
+      body.append(row);
+    }
+  }
+
+  const srcWrap = el('pre', 'doc-flow-src');
+  srcWrap.hidden = true;
+  srcWrap.append(el('code', '', code));
+  toggle.addEventListener('click', () => {
+    const showSrc = srcWrap.hidden;
+    srcWrap.hidden = !showSrc;
+    body.hidden = showSrc;
+    toggle.textContent = showSrc ? '视图' : '源码';
+  });
+  card.append(head, body, srcWrap);
+  return card;
+}
+
 /* ── 块渲染 ───────────────────────────────────────────────────────────── */
 
-export function renderRichReply(host, source) {
-  const blocks = parseRichReply(source);
-  host.replaceChildren(...blocks.map((block) => renderBlock(block, 0)));
+export function renderRichReply(host, source, options = null) {
+  const ctx = options ? { ...options, seenHeadings: new Map() } : null;
+  const blocks = parseRichReply(source, 0, ctx);
+  host.replaceChildren(...blocks.map((block) => renderBlock(block, 0, ctx)));
   return host;
 }
 
-function renderBlock(block, depth) {
+function renderBlock(block, depth, options = null) {
   switch (block.type) {
     case 'heading': {
       const level = Math.min(6, Math.max(1, block.level));
       const node = el('h' + level, `ai-rich-h ai-rich-h${level}`);
-      node.append(renderInline(block.inlines));
+      if (options?.headingIds && options.seenHeadings) {
+        node.id = slugifyHeadingText(block.raw || '', options.seenHeadings);
+      }
+      node.append(renderInline(block.inlines, options));
       return node;
     }
     case 'paragraph': {
       const node = el('p', 'ai-rich-p');
-      node.append(renderInline(block.inlines));
+      node.append(renderInline(block.inlines, options));
       return node;
     }
     case 'list': {
@@ -497,15 +643,15 @@ function renderBlock(block, depth) {
           box.checked = Boolean(item.checked);
           li.append(box);
         }
-        if (item.inlines.length) li.append(renderInline(item.inlines));
-        for (const child of item.blocks) li.append(renderBlock(child, depth));
+        if (item.inlines.length) li.append(renderInline(item.inlines, options));
+        for (const child of item.blocks) li.append(renderBlock(child, depth, options));
         node.append(li);
       }
       return node;
     }
     case 'quote': {
       const node = el('blockquote', 'ai-rich-quote');
-      for (const child of block.blocks) node.append(renderBlock(child, depth));
+      for (const child of block.blocks) node.append(renderBlock(child, depth, options));
       return node;
     }
     case 'table': {
@@ -515,7 +661,7 @@ function renderBlock(block, depth) {
       const headRow = el('tr');
       block.header.forEach((cell) => {
         const th = el('th');
-        th.append(renderInline(cell));
+        th.append(renderInline(cell, options));
         headRow.append(th);
       });
       thead.append(headRow);
@@ -524,7 +670,7 @@ function renderBlock(block, depth) {
         const tr = el('tr');
         row.forEach((cell) => {
           const td = el('td');
-          td.append(renderInline(cell));
+          td.append(renderInline(cell, options));
           tr.append(td);
         });
         tbody.append(tr);
@@ -536,6 +682,10 @@ function renderBlock(block, depth) {
     case 'hr':
       return el('hr', 'ai-rich-hr');
     case 'code': {
+      if (options?.renderMermaid && (block.lang || '').toLowerCase() === 'mermaid') {
+        const card = renderMermaidCard(block.code);
+        if (card) return card;
+      }
       const wrap = el('div', 'ai-rich-code');
       const head = el('div', 'ai-rich-code-head');
       head.append(el('span', 'ai-rich-code-lang', block.lang || '文本'));
@@ -550,7 +700,7 @@ function renderBlock(block, depth) {
       return wrap;
     }
     case 'components':
-      return renderComponents(block.spec, depth);
+      return renderComponents(block.spec, depth, options);
     default:
       return el('p', 'ai-rich-p', '');
   }
@@ -610,17 +760,17 @@ function componentSpecs(spec) {
   return [spec];
 }
 
-function renderComponents(spec, depth) {
+function renderComponents(spec, depth, options = null) {
   const fragment = document.createDocumentFragment();
   for (const item of componentSpecs(spec)) {
-    const node = renderComponent(item, depth);
+    const node = renderComponent(item, depth, options);
     if (node) fragment.append(node);
   }
   if (!fragment.childNodes.length) fragment.append(el('p', 'ai-rich-p', ''));
   return fragment;
 }
 
-function renderComponent(spec, depth) {
+function renderComponent(spec, depth, options = null) {
   if (!spec || typeof spec !== 'object') {
     return el('p', 'ai-rich-p', typeof spec === 'string' ? spec : '');
   }
@@ -654,7 +804,7 @@ function renderComponent(spec, depth) {
       node.dataset.tone = normalizeTone(spec.tone || spec.level || spec.variant);
       const body = el('div', 'ai-rich-callout-body');
       if (spec.title || spec.label) body.append(el('strong', 'ai-rich-callout-title', contentText(spec.title || spec.label)));
-      body.append(renderMarkdownContent(spec.content ?? spec.text ?? spec.message, depth));
+      body.append(renderMarkdownContent(spec.content ?? spec.text ?? spec.message, depth, '', options));
       node.append(body);
       return node;
     }
@@ -902,7 +1052,7 @@ function renderComponent(spec, depth) {
       return node;
     }
     case 'markdown':
-      return renderMarkdownContent(spec.content ?? spec.text ?? spec.value ?? '', depth);
+      return renderMarkdownContent(spec.content ?? spec.text ?? spec.value ?? '', depth, '', options);
     case 'json': {
       const wrap = el('div', 'ai-rich-code');
       const head = el('div', 'ai-rich-code-head');
@@ -940,19 +1090,19 @@ function renderBadge(badge) {
   return node;
 }
 
-function renderMarkdownContent(content, depth, className = '') {
+function renderMarkdownContent(content, depth, className = '', options = null) {
   const node = el('div', className ? `ai-rich-body ${className}` : 'ai-rich-body');
   if (content === undefined || content === null || content === '') return node;
   if (typeof content !== 'string' && typeof content !== 'number' && typeof content !== 'boolean') {
-    node.append(renderComponent(content, depth + 1));
+    node.append(renderComponent(content, depth + 1, options));
     return node;
   }
   if (depth > MAX_DEPTH) {
     node.textContent = String(content);
     return node;
   }
-  const blocks = parseRichReply(String(content), depth + 1);
-  for (const block of blocks) node.append(renderBlock(block, depth + 1));
+  const blocks = parseRichReply(String(content), depth + 1, options);
+  for (const block of blocks) node.append(renderBlock(block, depth + 1, options));
   return node;
 }
 

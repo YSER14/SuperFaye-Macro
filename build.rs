@@ -31,6 +31,9 @@ fn main() {
 
     if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
         let mut res = winres::WindowsResource::new();
+        res.set("FileDescription", "SuperFaye Launcher");
+        res.set("ProductName", "SuperFaye Launcher");
+        let manifest_version = format!("{}.0", env!("CARGO_PKG_VERSION"));
         let gnu = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu");
         let source_png = Path::new("webui/assets/icon-source.png");
         let fallback_ico = Path::new("webui/assets/icon.ico");
@@ -67,7 +70,7 @@ fn main() {
 
         res.set_manifest(
             r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
-  <assemblyIdentity version="1.0.0.0" processorArchitecture="*" name="SuperFaye.Macro" type="win32"/>
+  <assemblyIdentity version="1.0.0.0" processorArchitecture="*" name="SuperFaye.Launcher" type="win32"/>
   <asmv3:application>
     <asmv3:windowsSettings>
       <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
@@ -90,7 +93,8 @@ fn main() {
       <supportedOS Id="{35138b9a-5d96-4fbd-8e2d-a2440225f93a}"/>
     </application>
   </compatibility>
-</assembly>"#,
+</assembly>"#
+                .replace("1.0.0.0", &manifest_version).as_str(),
         );
 
         let result = if gnu {

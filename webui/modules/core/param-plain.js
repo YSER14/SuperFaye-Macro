@@ -1,3 +1,5 @@
+import { tParamField, tParamGroup } from './i18n.js';
+
 // 全局参数 · 人话文案层
 // ---------------------------------------------------------------------------
 // 后端（bridge/metadata.py）里每一项都带「标签 / 变量名 / 说明 / 建议 / 默认值」，
@@ -104,6 +106,11 @@ export const PARAM_PLAIN = {
     group: 'rhythm',
     title: '整体倍速',
     plain: '把整段宏按比例快放或慢放，1 是原速，2 就是两倍速。',
+  },
+  'executor.ENABLE_CRYO_DETECTION': {
+    group: 'rhythm',
+    title: '冰附着识别',
+    plain: '识别原神血条旁的雪花，附着期间将宏速度乘以 0.85。宏工作台也可开关。',
   },
   'executor.ENABLE_RUNTIME_RANDOM_OFFSET': {
     group: 'rhythm',
@@ -626,14 +633,20 @@ export const PARAM_PLAIN = {
   'interception.INTERCEPTION_CAPTURE_PHYSICAL_INPUT': { group: 'debug', title: '捕获物理输入', plain: '把真实键鼠事件也拦下来。' },
 };
 
+/** 获取本地化后的分组定义。 */
+export function getLocalizedParamGroups(navTitles = {}) {
+  return PARAM_GROUPS.map((group) => {
+    const localized = tParamGroup(group.id, group.title, group.note, navTitles[group.id] || group.title);
+    return {
+      id: group.id,
+      title: localized.title,
+      note: localized.note,
+      navTitle: localized.navTitle,
+    };
+  });
+}
+
 /** 后端字段 → 人话信息（缺项时逐级回退，绝不丢字段）。 */
 export function plainFor(field) {
-  const entry = PARAM_PLAIN[field.field_id] || {};
-  return {
-    group: entry.group || 'behavior',
-    title: entry.title || field.label || field.key,
-    plain: entry.plain || field.desc || '',
-    warn: entry.warn || '',
-    optionHints: entry.optionHints || null,
-  };
+  return tParamField(field.field_id, PARAM_PLAIN[field.field_id], field);
 }

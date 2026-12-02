@@ -641,6 +641,7 @@ export function bindOverlayActions() {
   // Keep the navigation indicator current while the overlay is enabled.
   if (!pollTimer) {
     pollTimer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
       if (settings && !settings.enabled && state.currentTab !== 'overlay') return;
       refreshOverlayStatus().catch(() => {});
     }, 1200);

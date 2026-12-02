@@ -70,6 +70,7 @@ pub fn build_macro_tree(items: &[Value]) -> Value {
         node.files.push(json!({
             "name": item.get("name").and_then(|v| v.as_str()).unwrap_or(parts[parts.len() - 1]),
             "path": rel,
+            "abs_path": item.get("abs_path").cloned().unwrap_or(Value::Null),
             "size": item.get("size").cloned().unwrap_or(Value::Null),
             "mtime": item.get("mtime").cloned().unwrap_or(Value::Null),
         }));

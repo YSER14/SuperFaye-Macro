@@ -294,8 +294,15 @@ pub struct ExecContext {
     pub task_pool: Arc<TaskPool>,
     pub ocr_engine: OcrService,
     pub interception: Option<Arc<InterceptionContext>>,
+    pub(crate) launcher: Option<Arc<crate::launcher::LauncherService>>,
     input: Arc<GraphInput>,
     pub errors: Mutex<Vec<ErrorEntry>>,
+}
+
+#[derive(Default)]
+pub(crate) struct ExecServices {
+    pub interception: Option<Arc<InterceptionContext>>,
+    pub launcher: Option<Arc<crate::launcher::LauncherService>>,
 }
 
 thread_local! {
@@ -340,17 +347,17 @@ impl ExecContext {
         stop_event: Arc<AtomicBool>,
         pause_event: Arc<AtomicBool>,
     ) -> Arc<Self> {
-        Self::new_with_interception(graph, paths, console, config, stop_event, pause_event, None)
+        Self::new_with_services(graph, paths, console, config, stop_event, pause_event, ExecServices::default())
     }
 
-    pub fn new_with_interception(
+    pub(crate) fn new_with_services(
         graph: ExecGraph,
         paths: AppPaths,
         console: Arc<RingConsole>,
         config: Arc<crate::bridge::config_store::ConfigStore>,
         stop_event: Arc<AtomicBool>,
         pause_event: Arc<AtomicBool>,
-        shared_ic: Option<Arc<InterceptionContext>>,
+        services: ExecServices,
     ) -> Arc<Self> {
         let mut init_vars = HashMap::new();
         for (name, def_val) in &graph.variables {
@@ -364,7 +371,7 @@ impl ExecContext {
             .and_then(|v| v.as_str())
             .unwrap_or("standard");
         let interception = if profile_name == "precision" {
-            shared_ic.or_else(|| InterceptionContext::open(&paths.interception_dll).ok().map(Arc::new))
+            services.interception.or_else(|| InterceptionContext::open(&paths.interception_dll).ok().map(Arc::new))
         } else {
             None
         };
@@ -384,6 +391,7 @@ impl ExecContext {
             task_pool: Arc::new(TaskPool::new()),
             ocr_engine: OcrService::new(),
             interception,
+            launcher: services.launcher,
             input,
             errors: Mutex::new(Vec::new()),
         })

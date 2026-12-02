@@ -1,6 +1,7 @@
 import { state } from './core/state.js';
 import { q, qa, showToast } from './core/dom.js';
 import { apiCall } from './core/api.js';
+import { onLanguageChange, tr } from './core/i18n.js';
 
 const MAX_CONSOLE_ENTRIES = 3200;
 const consoleEntries = [];
@@ -69,7 +70,9 @@ function updateLineBadge(visibleCount) {
   const badge = q('#consoleLineBadge');
   if (!badge) return;
   const total = consoleEntries.length;
-  badge.textContent = visibleCount === total ? `${total} 行` : `${visibleCount} / ${total} 行`;
+  badge.textContent = visibleCount === total
+    ? tr('{total} 行', { total })
+    : tr('{visible} / {total} 行', { visible: visibleCount, total });
 }
 
 function renderAllConsole() {
@@ -86,7 +89,7 @@ function renderAllConsole() {
   if (!visible) {
     const empty = document.createElement('div');
     empty.className = 'console-empty';
-    empty.textContent = consoleEntries.length ? '当前筛选条件下没有匹配日志' : '暂无运行日志，启动监听或执行宏后输出将显示在这里';
+    empty.textContent = tr(consoleEntries.length ? '当前筛选条件下没有匹配日志' : '暂无运行日志，启动监听或执行宏后输出将显示在这里');
     host.appendChild(empty);
   }
   updateLineBadge(visible);
@@ -174,23 +177,32 @@ export function bindConsoleActions() {
     if (!lines.length) return showToast('没有可复制的日志');
     try {
       await navigator.clipboard.writeText(lines.join('\n'));
-      showToast(`已复制 ${lines.length} 行日志`);
+      showToast(tr('已复制 {count} 行日志', { count: lines.length }));
     } catch {
       showToast('复制失败');
     }
   });
 
-  q('#btnConsoleAutoScroll')?.addEventListener('click', () => {
-    autoScroll = !autoScroll;
+  const syncAutoScrollButton = () => {
     const btn = q('#btnConsoleAutoScroll');
     if (btn) {
-      btn.textContent = `自动滚底：${autoScroll ? '开' : '关'}`;
+      btn.textContent = tr(autoScroll ? '自动滚底：开' : '自动滚底：关');
       btn.classList.toggle('active', autoScroll);
     }
+  };
+
+  q('#btnConsoleAutoScroll')?.addEventListener('click', () => {
+    autoScroll = !autoScroll;
+    syncAutoScrollButton();
     if (autoScroll) {
       const host = q('#consoleOutput');
       if (host) host.scrollTop = host.scrollHeight;
     }
+  });
+
+  onLanguageChange(() => {
+    syncAutoScrollButton();
+    renderAllConsole();
   });
 
   qa('#consoleFilterSeg [data-console-filter]').forEach((btn) => {

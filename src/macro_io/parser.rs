@@ -146,6 +146,20 @@ pub fn normalize_rows(rows: &[Value], flatten_groups_flag: bool) -> Vec<Value> {
                     .to_string();
                 out.push(json!(["note", text]));
             }
+            "fps" => {
+                if let Ok((setting, target)) = crate::launcher::parse_macro_fps_row(arr) {
+                    out.push(json!(["fps", setting.to_json_value(), target.as_str()]));
+                } else {
+                    out.push(row.clone());
+                }
+            }
+            "outbound" => {
+                if let Ok(setting) = crate::launcher::parse_macro_outbound_row(arr) {
+                    out.push(json!(["outbound", setting.to_json_value()]));
+                } else {
+                    out.push(row.clone());
+                }
+            }
             _ => out.push(row.clone()),
         }
     }
@@ -259,6 +273,11 @@ fn is_loop_row(row: &Value) -> bool {
 
 /// Write text atomically via unique temp file + OS replace (`MoveFileExW` on Windows).
 pub fn write_text_atomic(target: &Path, content: &str) -> Result<(), String> {
+    write_bytes_atomic(target, content.as_bytes())
+}
+
+pub fn write_bytes_atomic(target: &Path, content: &[u8]) -> Result<(), String> {
+    use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
     static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -277,8 +296,14 @@ pub fn write_text_atomic(target: &Path, content: &str) -> Result<(), String> {
         seq
     );
     let tmp_path = target.with_file_name(tmp_name);
-    std::fs::write(&tmp_path, content.as_bytes())
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp_path)
         .map_err(|e| format!("写入临时文件失败 ({}): {e}", tmp_path.display()))?;
+    let written = file.write_all(content).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(err) = written {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("写入临时文件失败 ({}): {err}", tmp_path.display()));
+    }
 
     #[cfg(windows)]
     {

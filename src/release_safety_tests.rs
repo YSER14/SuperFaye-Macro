@@ -249,11 +249,13 @@ fn webui_html_has_csp_and_no_external_cdn_links() {
     let index_html = include_str!("../webui/index.html");
     let auto_html = include_str!("../webui/automation_editor.html");
     let overlay_html = include_str!("../webui/keyoverlay.html");
+    let docs_html = include_str!("../docs/index.html");
 
     for (name, html) in [
         ("index.html", index_html),
         ("automation_editor.html", auto_html),
         ("keyoverlay.html", overlay_html),
+        ("docs/index.html", docs_html),
     ] {
         if name != "keyoverlay.html" {
             assert!(
@@ -280,18 +282,24 @@ fn webui_html_has_csp_and_no_external_cdn_links() {
     assert!(auto_html.contains("vendor/fontawesome/css/solid.min.css"));
     assert!(auto_html.contains("vendor/fontawesome/css/regular.min.css"));
 
-    // Aligned with current UI CSP: index dropped script-src 'unsafe-inline';
-    // both pages set object-src 'none'. The editor still needs inline script/style.
-    assert!(
-        index_html.contains("script-src 'self';")
-            && !index_html.contains("script-src 'self' 'unsafe-inline'"),
-        "index.html script-src should not allow 'unsafe-inline'"
-    );
+    // Aligned with current UI CSP: index & docs dropped script-src 'unsafe-inline';
+    // all three pages set object-src 'none'. The editor still needs inline script/style.
+    for (name, html) in [("index.html", index_html), ("docs/index.html", docs_html)] {
+        assert!(
+            html.contains("script-src 'self';")
+                && !html.contains("script-src 'self' 'unsafe-inline'"),
+            "{name} script-src should not allow 'unsafe-inline'"
+        );
+    }
     assert!(
         auto_html.contains("script-src 'self' 'unsafe-inline'"),
         "automation_editor.html still requires script-src 'unsafe-inline'"
     );
-    for (name, html) in [("index.html", index_html), ("automation_editor.html", auto_html)] {
+    for (name, html) in [
+        ("index.html", index_html),
+        ("automation_editor.html", auto_html),
+        ("docs/index.html", docs_html),
+    ] {
         assert!(
             html.contains("object-src 'none'"),
             "{name} missing object-src 'none'"
@@ -365,7 +373,7 @@ fn repository_source_and_docs_contain_no_sensitive_local_references() {
             }
         }
     }
-    for sub in ["assets", "src", "webui", ".github"] {
+    for sub in ["assets", "src", "webui", "docs", "scripts", ".github"] {
         collect_dir(&root.join(sub), &mut targets);
     }
 
@@ -454,5 +462,52 @@ fn assistant_blocks_sensitive_project_files_and_secrets() {
             &allowlist,
         );
         assert!(attach_res.is_err(), "attachments accepted sensitive file {rel}");
+    }
+}
+
+#[test]
+fn docs_system_bundles_match_manifest_and_markdown_files() {
+    use std::path::Path;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest_raw = std::fs::read_to_string(root.join("docs/manifest.json"))
+        .expect("docs/manifest.json must exist");
+    let manifest: Value =
+        serde_json::from_str(&manifest_raw).expect("docs/manifest.json must be valid JSON");
+
+    let webui_bundle_raw = std::fs::read_to_string(root.join("webui/docs/docs-data.json"))
+        .expect("webui/docs/docs-data.json must exist");
+    let webui_bundle: Value = serde_json::from_str(&webui_bundle_raw)
+        .expect("webui/docs/docs-data.json must be valid JSON");
+
+    let static_bundle_raw = std::fs::read_to_string(root.join("docs/docs-bundle.js"))
+        .expect("docs/docs-bundle.js must exist");
+    assert!(
+        static_bundle_raw.contains("window.__SUPERFAYE_DOCS__ = "),
+        "docs/docs-bundle.js missing global assignment"
+    );
+
+    let sections = manifest["sections"]
+        .as_array()
+        .expect("manifest.sections must be an array");
+    assert!(!sections.is_empty());
+
+    for sec in sections {
+        for item in sec["items"].as_array().expect("section.items must be array") {
+            let id = item["id"].as_str().expect("doc id");
+            let file = item["file"].as_str().expect("doc file");
+            let disk_path = root.join("docs").join(file);
+            assert!(disk_path.is_file(), "missing doc markdown file: {file}");
+            let disk_content = std::fs::read_to_string(&disk_path)
+                .unwrap()
+                .replace("\r\n", "\n");
+            let bundled_content = webui_bundle["docs"][id]["content"]
+                .as_str()
+                .unwrap_or_else(|| panic!("doc {id} missing from webui/docs/docs-data.json"));
+            assert_eq!(
+                bundled_content, disk_content,
+                "doc {id} content out of sync with {file}; run `node scripts/sync-docs.mjs`"
+            );
+        }
     }
 }

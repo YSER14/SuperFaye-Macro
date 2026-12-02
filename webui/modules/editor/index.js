@@ -1,6 +1,7 @@
 import { state } from '../core/state.js';
 import { q, qa, showToast } from '../core/dom.js';
 import { apiCall } from '../core/api.js';
+import { copyMacroPathValue, revealMacroInExplorer } from '../macro-bind.js';
 import { renderMacroTreeList } from '../macro-tree.js';
 import { openImportMacroDialog } from '../macro-import.js';
 import {
@@ -27,8 +28,11 @@ function syncActiveFileIndicator() {
   const el = q('#editorActiveFileName');
   const pill = q('#editorActiveFilePill');
   const path = state.selectedMacro;
+  const absPath = path ? (state.resolveMacroAbsPath?.(path) || '') : '';
   if (el) el.textContent = path || '未选择宏文件';
-  if (pill) pill.title = path || '当前未选择宏文件';
+  if (pill) {
+    pill.title = absPath && absPath !== path ? `${path}\n${absPath}` : (path || '当前未选择宏文件');
+  }
   state.syncTopbarHeader?.();
 }
 
@@ -57,8 +61,12 @@ async function loadMacroToEditor(path) {
   }
 
   state.selectedMacro = path;
-  const selectedInput = q('#selectedMacroPath');
-  if (selectedInput) selectedInput.value = path;
+  if (typeof state.syncSelectedMacroDisplay === 'function') {
+    state.syncSelectedMacroDisplay(path, data.abs_path);
+  } else {
+    const selectedInput = q('#selectedMacroPath');
+    if (selectedInput) selectedInput.value = path;
+  }
   syncActiveFileIndicator();
 
   const { renderMacroList } = await import('../macro-bind.js');
@@ -218,6 +226,23 @@ function bindEditorActions() {
     showToast('编辑区宏文件夹已刷新');
   });
 
+  q('#btnEditorOpenMacrosDir')?.addEventListener('click', () => {
+    revealMacroInExplorer('');
+  });
+
+  q('#btnCopyEditorMacroPath')?.addEventListener('click', () => {
+    const target = q('#editorMacroFullPath')?.value.trim() || state.selectedMacro || '';
+    if (!target) return showToast('请先选择一个宏文件');
+    copyMacroPathValue(target, '文件路径');
+  });
+
+  q('#btnRevealEditorMacroFile')?.addEventListener('click', () => {
+    if (!state.selectedMacro) return showToast('请先选择一个宏文件');
+    revealMacroInExplorer(state.selectedMacro);
+  });
+
+  state.syncSelectedMacroDisplay?.(state.selectedMacro || '');
+
   q('#btnEditorImportText')?.addEventListener('click', importRowsIntoEditor);
 
   q('#btnBatchComment')?.addEventListener('click', () => {
@@ -237,6 +262,7 @@ function bindEditorActions() {
     const fileName = q('#editorNewName').value.trim() || '新建宏.json';
     const ret = await apiCall('create_macro', folder, fileName);
     state.selectedMacro = ret.path;
+    state.syncSelectedMacroDisplay?.(ret.path, ret.abs_path);
     state.editorRows = [];
     state.expandedLoopPathKeys = new Set();
     state.inlineEditingPathKey = null;
@@ -259,8 +285,12 @@ function bindEditorActions() {
 
     const ret = await apiCall('rename_macro', state.selectedMacro, newName);
     state.selectedMacro = ret.path;
-    const selectedInput = q('#selectedMacroPath');
-    if (selectedInput) selectedInput.value = ret.path;
+    if (typeof state.syncSelectedMacroDisplay === 'function') {
+      state.syncSelectedMacroDisplay(ret.path, ret.abs_path);
+    } else {
+      const selectedInput = q('#selectedMacroPath');
+      if (selectedInput) selectedInput.value = ret.path;
+    }
     syncActiveFileIndicator();
     showToast('重命名完成');
     const { refreshMacros, refreshBindings } = await import('../macro-bind.js');
@@ -350,19 +380,28 @@ function bindEditorActions() {
     if (!path && !rows.length) return showToast('请先在宏文件里选择文件，或添加动作');
     saveButton.disabled = true;
     try {
+      let createdAbsPath = '';
       if (!path) {
         const folder = q('#editorFolder').value.trim() || '宏';
         const name = q('#editorNewName').value.trim() || '新建宏.json';
         const created = await apiCall('create_macro', folder, name);
         path = created.path;
+        createdAbsPath = created.abs_path || '';
         if (!state.selectedMacro) {
           state.selectedMacro = path;
-          const selectedInput = q('#selectedMacroPath');
-          if (selectedInput) selectedInput.value = path;
+          if (typeof state.syncSelectedMacroDisplay === 'function') {
+            state.syncSelectedMacroDisplay(path, createdAbsPath);
+          } else {
+            const selectedInput = q('#selectedMacroPath');
+            if (selectedInput) selectedInput.value = path;
+          }
           syncActiveFileIndicator();
         }
       }
       const ret = await apiCall('save_macro', path, rows);
+      if (state.selectedMacro === path) {
+        state.syncSelectedMacroDisplay?.(path, ret.abs_path || createdAbsPath);
+      }
       markEditorClean();
       const cacheRefreshed = !!(ret && ret.cache_refreshed);
       showToast(cacheRefreshed
@@ -476,7 +515,7 @@ function bindEditorActions() {
     const editingPath = keyToPath(state.inlineEditingPathKey);
     if (editingPath && editingPath.length) {
       setSelectedLine(editingPath, 'action');
-      updateCurrentActionFromEditor({ silent: true });
+      updateCurrentActionFromEditor({ silent: true }).catch((err) => showToast(err.message));
     }
     state.inlineEditingPathKey = null;
     renderActionList();

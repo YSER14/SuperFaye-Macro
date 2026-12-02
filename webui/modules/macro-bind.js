@@ -1,7 +1,7 @@
 import { state } from './core/state.js';
-import { q, showToast } from './core/dom.js';
+import { q, showToast, copyTextToClipboard } from './core/dom.js';
 import { apiCall } from './core/api.js';
-import { openPromptDialog, openConfirmDialog } from './core/dialog.js';
+import { openPromptDialog, openConfirmDialog, openCustomDialog } from './core/dialog.js';
 import { refreshListenerButtonState, refreshSnapshot } from './dashboard.js';
 import { renderMacroTreeList } from './macro-tree.js';
 import { openImportMacroDialog } from './macro-import.js';
@@ -150,6 +150,88 @@ async function applyMacroRuntimeProfile() {
   showToast('执行参数已应用');
 }
 
+const macroAbsPathCache = new Map();
+
+function rememberMacroAbsPath(relPath, absPath) {
+  const rel = String(relPath || '').trim();
+  const abs = String(absPath || '').trim();
+  if (rel && abs) macroAbsPathCache.set(rel, abs);
+}
+
+function deriveMacroAbsPath(relPath) {
+  const rel = String(relPath || '').trim();
+  if (!rel) return '';
+  if (macroAbsPathCache.has(rel)) return macroAbsPathCache.get(rel);
+  const found = (state.macros || []).find((m) => m.path === rel);
+  if (found && found.abs_path) return String(found.abs_path);
+  const base = String(state.macrosDir || '').trim();
+  if (!base) return '';
+  const sep = base.includes('\\') ? '\\' : '/';
+  const cleanBase = base.replace(/[\\/]+$/, '');
+  const normRel = rel.replace(/\\/g, '/');
+  if (normRel === '宏') return cleanBase;
+  if (normRel.startsWith('宏/')) {
+    const suffix = normRel.slice(2).split('/').filter(Boolean).join(sep);
+    return suffix ? `${cleanBase}${sep}${suffix}` : cleanBase;
+  }
+  return '';
+}
+
+export function syncSelectedMacroDisplay(relPath, preferredAbs = '') {
+  const cleanRel = String(relPath || '').trim();
+  const absPath = cleanRel ? (String(preferredAbs || '').trim() || deriveMacroAbsPath(cleanRel)) : '';
+  if (cleanRel && absPath) rememberMacroAbsPath(cleanRel, absPath);
+  const fullText = absPath || cleanRel;
+  const dualTip = absPath && absPath !== cleanRel ? `${cleanRel}\n${absPath}` : cleanRel;
+
+  const relInput = q('#selectedMacroPath');
+  if (relInput) {
+    relInput.value = cleanRel;
+    relInput.title = fullText;
+  }
+
+  const fullInput = q('#selectedMacroFullPath');
+  if (fullInput) {
+    fullInput.value = fullText;
+    fullInput.title = fullText;
+  }
+
+  const copyBtn = q('#btnCopyMacroPath');
+  if (copyBtn) copyBtn.disabled = !cleanRel;
+
+  const revealBtn = q('#btnRevealMacroFile');
+  if (revealBtn) revealBtn.disabled = !cleanRel;
+
+  const editorRelBadge = q('#editorMacroRelBadge');
+  if (editorRelBadge) {
+    const showRelBadge = Boolean(cleanRel && absPath && absPath !== cleanRel);
+    editorRelBadge.hidden = !showRelBadge;
+    editorRelBadge.textContent = showRelBadge ? cleanRel : '';
+    editorRelBadge.title = showRelBadge ? `项目内相对路径：${cleanRel}` : '';
+  }
+
+  const editorFullInput = q('#editorMacroFullPath');
+  if (editorFullInput) {
+    editorFullInput.value = fullText;
+    editorFullInput.title = fullText;
+  }
+
+  const editorCopyBtn = q('#btnCopyEditorMacroPath');
+  if (editorCopyBtn) editorCopyBtn.disabled = !cleanRel;
+
+  const editorRevealBtn = q('#btnRevealEditorMacroFile');
+  if (editorRevealBtn) editorRevealBtn.disabled = !cleanRel;
+
+  const editorFileName = q('#editorActiveFileName');
+  if (editorFileName) editorFileName.textContent = cleanRel || '未选择宏文件';
+
+  const editorFilePill = q('#editorActiveFilePill');
+  if (editorFilePill) editorFilePill.title = dualTip || '当前未选择宏文件';
+}
+
+state.syncSelectedMacroDisplay = syncSelectedMacroDisplay;
+state.resolveMacroAbsPath = deriveMacroAbsPath;
+
 export function renderMacroList() {
   const list = q('#macroList');
   renderMacroTreeList({
@@ -158,9 +240,9 @@ export function renderMacroList() {
     viewId: 'macro',
     selectedPath: state.selectedMacro,
     openedPath: null,
-    onSelect: (path) => {
+    onSelect: (path, absPath) => {
       state.selectedMacro = path;
-      q('#selectedMacroPath').value = path;
+      syncSelectedMacroDisplay(path, absPath);
       const simplifyInput = q('#simplifyInput');
       if (simplifyInput) simplifyInput.value = path;
       renderMacroList();
@@ -176,18 +258,31 @@ export async function refreshMacros() {
   try {
     const data = await apiCall('list_macro_tree', keyword);
     state.macros = data.items || [];
+    state.macrosDir = String(data.macros_dir || '');
     state.macroTree = data.tree || { name: '宏', path: '宏', folders: [], files: [] };
+    if (!keyword) macroAbsPathCache.clear();
+    for (const item of state.macros) {
+      rememberMacroAbsPath(item.path, item.abs_path);
+    }
   } catch (err) {
     state.macros = [];
     state.macroTree = { name: '宏', path: '宏', folders: [], files: [] };
   }
+
+  const openDirTitle = state.macrosDir ? `打开宏根目录：${state.macrosDir}` : '打开宏文件根目录';
+  const openDirBtn = q('#btnOpenMacrosDir');
+  if (openDirBtn) openDirBtn.title = openDirTitle;
+  const editorOpenDirBtn = q('#btnEditorOpenMacrosDir');
+  if (editorOpenDirBtn) editorOpenDirBtn.title = openDirTitle;
 
   const countBadge = q('#macroCountBadge');
   if (countBadge) countBadge.textContent = String(state.macros.length);
 
   if (state.selectedMacro && !state.macros.some((m) => m.path === state.selectedMacro)) {
     state.selectedMacro = null;
-    q('#selectedMacroPath').value = '';
+    syncSelectedMacroDisplay('');
+  } else {
+    syncSelectedMacroDisplay(state.selectedMacro || '');
   }
 
   renderMacroList();
@@ -205,6 +300,132 @@ let appliedBindingRefreshId = 0;
 function bindingMacroPaths(row) {
   if (Array.isArray(row.macro_paths) && row.macro_paths.length) return row.macro_paths;
   return row.macro_path ? [row.macro_path] : [];
+}
+
+function bindingMacroAbsPaths(row, paths) {
+  const raw = Array.isArray(row.macro_abs_paths) && row.macro_abs_paths.length
+    ? row.macro_abs_paths
+    : (row.macro_abs_path ? [row.macro_abs_path] : []);
+  return paths.map((rel, idx) => String(raw[idx] || '').trim() || deriveMacroAbsPath(rel) || rel);
+}
+
+function bindingMacroExists(row, len) {
+  if (Array.isArray(row.macro_exists) && row.macro_exists.length >= len) {
+    return row.macro_exists.slice(0, len).map(Boolean);
+  }
+  return Array.from({ length: len }, () => true);
+}
+
+export async function copyMacroPathValue(pathText, label = '文件路径') {
+  const ok = await copyTextToClipboard(pathText);
+  if (ok) {
+    showToast(`已复制${label}：${pathText}`);
+  } else {
+    showToast('复制失败，请手动选中文本框复制');
+  }
+}
+
+export async function revealMacroInExplorer(relPath) {
+  try {
+    await apiCall('reveal_macro_file', relPath || '');
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function openBindingPathsDialog(row) {
+  const paths = bindingMacroPaths(row);
+  if (!paths.length) {
+    showToast('该绑定暂无关联的宏文件');
+    return;
+  }
+  const absPaths = bindingMacroAbsPaths(row, paths);
+  const existsList = bindingMacroExists(row, paths.length);
+  const keyLabel = formatTriggerLabel(row.trigger);
+
+  openCustomDialog({
+    title: `宏文件路径 · ${keyLabel}`,
+    description: paths.length > 1
+      ? `该触发键共绑定了 ${paths.length} 个宏文件，按顺序执行。`
+      : '可查看或复制宏文件的相对路径与完整磁盘路径，或在资源管理器中定位。',
+    wide: true,
+    renderBody: (body) => {
+      const list = document.createElement('div');
+      list.className = 'macro-paths-list';
+
+      paths.forEach((relPath, idx) => {
+        const absPath = absPaths[idx] || relPath;
+        const exists = existsList[idx] !== false;
+        const { name } = splitMacroPath(relPath);
+
+        const card = document.createElement('div');
+        card.className = 'macro-paths-item';
+
+        const head = document.createElement('div');
+        head.className = 'macro-paths-item-head';
+        const nameEl = document.createElement('span');
+        nameEl.className = 'macro-paths-item-name';
+        nameEl.textContent = paths.length > 1 ? `${idx + 1}. ${name}` : name;
+        head.appendChild(nameEl);
+        if (!exists) {
+          const miss = document.createElement('span');
+          miss.className = 'macro-paths-missing';
+          miss.textContent = '文件不存在';
+          head.appendChild(miss);
+        }
+        card.appendChild(head);
+
+        const makeRow = (tagText, valueText, allowReveal) => {
+          const r = document.createElement('div');
+          r.className = 'macro-paths-row';
+
+          const tag = document.createElement('span');
+          tag.className = 'macro-paths-row-tag';
+          tag.textContent = tagText;
+
+          const input = document.createElement('input');
+          input.type = 'text';
+          input.readOnly = true;
+          input.className = 'macro-paths-value';
+          input.value = valueText;
+          input.title = valueText;
+          input.setAttribute('aria-label', `${name} ${tagText}`);
+
+          const btnCopy = document.createElement('button');
+          btnCopy.type = 'button';
+          btnCopy.className = 'mini-btn';
+          btnCopy.textContent = '复制';
+          btnCopy.addEventListener('click', () => {
+            copyMacroPathValue(valueText, tagText);
+          });
+
+          r.append(tag, input, btnCopy);
+
+          if (allowReveal) {
+            const btnReveal = document.createElement('button');
+            btnReveal.type = 'button';
+            btnReveal.className = 'mini-btn';
+            btnReveal.textContent = '定位';
+            btnReveal.disabled = !exists;
+            btnReveal.title = exists ? '在资源管理器中定位该文件' : '目标宏文件不存在';
+            btnReveal.addEventListener('click', () => {
+              revealMacroInExplorer(relPath);
+            });
+            r.appendChild(btnReveal);
+          }
+          return r;
+        };
+
+        card.append(
+          makeRow('相对路径', relPath, false),
+          makeRow('完整路径', absPath, true),
+        );
+        list.appendChild(card);
+      });
+
+      body.appendChild(list);
+    },
+  });
 }
 
 function bindingStatusInfo(row) {
@@ -246,11 +467,11 @@ export function clearBindingSelection() {
 
 function applyBindingToForm(row) {
   const macroPaths = bindingMacroPaths(row);
+  const absPaths = bindingMacroAbsPaths(row, macroPaths);
   const firstMacro = macroPaths[0] || '';
 
   state.selectedMacro = firstMacro || null;
-  const pathInput = q('#selectedMacroPath');
-  if (pathInput) pathInput.value = firstMacro;
+  syncSelectedMacroDisplay(firstMacro, absPaths[0] || '');
 
   const triggerInput = q('#bindTrigger');
   if (triggerInput) triggerInput.value = row.trigger || '';
@@ -279,7 +500,6 @@ function createBindingRow(initialRow) {
   const li = document.createElement('li');
   li.classList.add('binding-row');
   li.dataset.trigger = trigger;
-  li.title = '点击把该绑定载入下方表单';
 
   const left = document.createElement('div');
   left.className = 'binding-left';
@@ -345,6 +565,16 @@ function createBindingRow(initialRow) {
     }
   });
 
+  const btnPath = document.createElement('button');
+  btnPath.type = 'button';
+  btnPath.className = 'mini-btn';
+  btnPath.textContent = '路径';
+  btnPath.title = '查看该绑定关联的宏文件路径';
+  btnPath.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openBindingPathsDialog(row);
+  });
+
   const btnRun = document.createElement('button');
   btnRun.type = 'button';
   btnRun.className = 'mini-btn';
@@ -368,7 +598,7 @@ function createBindingRow(initialRow) {
     refreshSchemeTabsQuietly();
   });
 
-  actions.append(modeSelect, btnRun, btnUnbind);
+  actions.append(modeSelect, btnPath, btnRun, btnUnbind);
   li.addEventListener('click', () => applyBindingToForm(row));
   li.append(left, actions);
 
@@ -376,15 +606,31 @@ function createBindingRow(initialRow) {
     row = nextRow;
     const mode = VALID_PRESS_MODES.includes(row.running_press_mode) ? row.running_press_mode : 'normal';
     const paths = bindingMacroPaths(row);
+    const absPaths = bindingMacroAbsPaths(row, paths);
+    const existsList = bindingMacroExists(row, paths.length);
     const primary = splitMacroPath(paths[0]);
     const extraCount = paths.length > 1 ? ` (+${paths.length - 1})` : '';
+
+    paths.forEach((rel, idx) => rememberMacroAbsPath(rel, absPaths[idx]));
 
     const keyLabel = formatTriggerLabel(trigger);
     if (keycap.textContent !== keyLabel) keycap.textContent = keyLabel;
     const titleStr = primary.name + extraCount;
     if (macroName.textContent !== titleStr) macroName.textContent = titleStr;
-    const subStr = primary.dir || '根目录';
+    const subStr = paths.length > 1
+      ? `${paths[0]} 等 ${paths.length} 个文件`
+      : (paths[0] || '未指定宏');
     if (macroSub.textContent !== subStr) macroSub.textContent = subStr;
+
+    const pathLines = paths.map((rel, idx) => {
+      const missingTag = existsList[idx] === false ? '（文件不存在）' : '';
+      const abs = absPaths[idx];
+      return abs && abs !== rel ? `${rel}${missingTag}\n${abs}` : `${rel}${missingTag}`;
+    });
+    const pathTip = pathLines.join('\n\n');
+    const rowTip = pathTip ? `${pathTip}\n\n点击载入下方表单` : '点击把该绑定载入下方表单';
+    if (macroWrap.title !== pathTip) macroWrap.title = pathTip;
+    if (li.title !== rowTip) li.title = rowTip;
 
     const repeatStr = `×${row.repeat || 1}`;
     if (repeatChip.textContent !== repeatStr) repeatChip.textContent = repeatStr;
@@ -457,10 +703,34 @@ async function runBindingOnce(trigger) {
 }
 
 export function bindMacroActions() {
+  state.syncSelectedMacroDisplay = syncSelectedMacroDisplay;
+
+  q('#btnOpenMacrosDir')?.addEventListener('click', () => {
+    revealMacroInExplorer('');
+  });
+
   q('#btnRefreshMacros')?.addEventListener('click', () => {
     refreshMacros()
       .then(() => showToast('宏列表已刷新'))
       .catch((err) => showToast(err.message));
+  });
+
+  q('#btnCopyMacroPath')?.addEventListener('click', () => {
+    const target = q('#selectedMacroFullPath')?.value.trim() || q('#selectedMacroPath')?.value.trim() || '';
+    if (!target) {
+      showToast('请先选择一个宏文件');
+      return;
+    }
+    copyMacroPathValue(target, '文件路径');
+  });
+
+  q('#btnRevealMacroFile')?.addEventListener('click', () => {
+    const rel = state.selectedMacro || q('#selectedMacroPath')?.value.trim() || '';
+    if (!rel) {
+      showToast('请先选择一个宏文件');
+      return;
+    }
+    revealMacroInExplorer(rel);
   });
 
   q('#macroFilter')?.addEventListener('input', () => {
@@ -507,6 +777,7 @@ export function bindMacroActions() {
     });
     if (!name) return;
     const res = await apiCall('create_macro', '宏/录制宏', name);
+    rememberMacroAbsPath(res.path, res.abs_path);
     showToast(`已创建：${res.path}`);
     await refreshMacros();
   });
@@ -520,7 +791,7 @@ export function bindMacroActions() {
         const created = await apiCall('create_macro', '宏/导入宏', `导入_${stamp}.json`);
         await apiCall('save_macro', created.path, rows);
         state.selectedMacro = created.path;
-        q('#selectedMacroPath').value = created.path;
+        syncSelectedMacroDisplay(created.path, created.abs_path);
         await refreshMacros();
         await refreshBindings().catch(() => {});
         if (state.onSelectMacroForEditor) {
@@ -544,12 +815,15 @@ export function bindMacroActions() {
     await apiCall('delete_macro', state.selectedMacro);
     showToast('已删除宏文件');
     state.selectedMacro = null;
+    syncSelectedMacroDisplay('');
     state.editorRows = [];
     if (state.renderActionList) state.renderActionList();
     await refreshMacros();
     await refreshBindings();
     refreshSchemeTabsQuietly();
   });
+
+  syncSelectedMacroDisplay(state.selectedMacro || '');
 
   q('#btnCaptureKey')?.addEventListener('click', async () => {
     showToast('请在 8 秒内按下键盘或鼠标侧键');

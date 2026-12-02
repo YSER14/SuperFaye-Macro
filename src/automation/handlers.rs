@@ -171,6 +171,7 @@ pub fn dispatch_node(node: &ExecNode, ctx: &Arc<ExecContext>) -> Result<(), Stri
 
         // Plugins
         "plugin/notify" => handle_notify(node, ctx),
+        "plugin/launcher_plugin" => handle_launcher_plugin(node, ctx)?,
 
         other => {
             return Err(format!("未实现的自动化节点类型: {other}"));
@@ -420,6 +421,7 @@ fn compile_script_block(
     opts.timeline_mode = param_str(node, "timeline_mode", "absolute", ctx).to_ascii_lowercase();
     opts.runtime_random_offset = param_bool(node, "random_delay", false, ctx);
     opts.auto_release_modifiers = false;
+    opts.launcher = ctx.launcher.clone();
     Ok((batched, opts))
 }
 
@@ -1257,6 +1259,60 @@ fn handle_notify(node: &ExecNode, ctx: &Arc<ExecContext>) {
     ctx.console.info(format!("[消息提示] {title}: {message}"));
     ctx.safe_set_result(&format!("{}.result", node.id), json!(true));
     continue_flow(&node.id, "next", ctx);
+}
+
+fn handle_launcher_plugin(node: &ExecNode, ctx: &Arc<ExecContext>) -> Result<(), String> {
+    if !ctx.can_start_action() {
+        return Ok(());
+    }
+    let run = || -> Result<(bool, Value), String> {
+        let launcher = ctx.launcher.as_ref().ok_or("启动器插件服务未连接")?;
+        let id = param_str(node, "plugin_id", "", ctx);
+        if id.trim().is_empty() {
+            return Err("请选择启动器插件".into());
+        }
+        let field = param_str(node, "field", "", ctx);
+        let operation = param_str(node, "operation", "read", ctx);
+        match operation.as_str() {
+            "read" => launcher.workflow_read_plugin(&id, &field),
+            "write" => {
+                let value = read_data_input(node, ctx, "value").or_else(|| {
+                    node.params.get("value").map(|value| resolve_value(value, ctx))
+                }).ok_or("请填入插件配置值")?;
+                launcher.workflow_write_plugin(&id, &field, &value_as_string(&value))
+            }
+            "hotkey" => {
+                let key = launcher.workflow_plugin_hotkey(&id, &field)?;
+                send_key(key, false, ctx)?;
+                ctx.sleep_ms(40.0);
+                send_key(key, true, ctx)?;
+                Ok((true, json!(key)))
+            }
+            _ => Err("未知的启动器插件操作".into()),
+        }
+    };
+    let result = run();
+    let set = |slot, value| ctx.safe_set_result(&format!("{}.{slot}", node.id), value);
+    match result {
+        Ok((enabled, value)) => {
+            set("result", json!(true));
+            set("enabled", json!(enabled));
+            set("value", value);
+            set("error", json!(""));
+            continue_flow(&node.id, "next", ctx);
+        }
+        Err(err) => {
+            set("result", json!(false));
+            set("enabled", json!(false));
+            set("value", Value::Null);
+            set("error", json!(err));
+            if !node.flow_children.get("failed").is_some_and(|targets| !targets.is_empty()) {
+                return Err(err);
+            }
+            continue_flow(&node.id, "failed", ctx);
+        }
+    }
+    Ok(())
 }
 
 fn handle_monitor_node(node: &ExecNode, ctx: &Arc<ExecContext>) {

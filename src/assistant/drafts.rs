@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 
 use crate::automation::compiler::{ExecGraph, parse_graph};
 use crate::engine::input_sendinput::get_vk;
+use crate::launcher::{parse_macro_fps_row, parse_macro_outbound_row};
 
 pub const MAX_MACRO_ACTIONS: usize = 20_000;
 pub const MAX_DURATION_MS: f64 = 3_600_000.0;
@@ -158,6 +159,24 @@ fn macro_rows_stats(rows: &[Value], prefix: &str, depth: usize) -> Result<(usize
                 }
                 actions += 1;
                 duration += row[2].as_f64().unwrap_or(0.0);
+            }
+            "fps" => {
+                if !(2..=3).contains(&row.len()) {
+                    return Err(DraftError(format!(
+                        "{label}格式应为 [\"fps\", 帧率或\"restore\", 对象]"
+                    )));
+                }
+                parse_macro_fps_row(row).map_err(|err| DraftError(format!("{label}：{err}")))?;
+                actions += 1;
+            }
+            "outbound" => {
+                if row.len() != 2 {
+                    return Err(DraftError(format!(
+                        "{label}格式应为 [\"outbound\", 毫秒时长或\"restore\"]"
+                    )));
+                }
+                parse_macro_outbound_row(row).map_err(|err| DraftError(format!("{label}：{err}")))?;
+                actions += 1;
             }
             other => {
                 let preview: String = other.chars().take(40).collect();

@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -52,6 +52,7 @@ pub struct AutomationManager {
     console: Arc<RingConsole>,
     config: Arc<ConfigStore>,
     executor: Mutex<Option<Arc<ExecutorManager>>>,
+    launcher: Mutex<Weak<crate::launcher::LauncherService>>,
     lifecycle: Mutex<()>,
     active: Mutex<Option<ActiveRun>>,
     stop_epoch: AtomicU64,
@@ -72,6 +73,7 @@ impl AutomationManager {
             console,
             config,
             executor: Mutex::new(None),
+            launcher: Mutex::new(Weak::new()),
             lifecycle: Mutex::new(()),
             active: Mutex::new(None),
             stop_epoch: AtomicU64::new(0),
@@ -84,6 +86,10 @@ impl AutomationManager {
 
     pub fn attach_executor(&self, executor: Arc<ExecutorManager>) {
         *self.executor.lock() = Some(executor);
+    }
+
+    pub(crate) fn attach_launcher(&self, launcher: &Arc<crate::launcher::LauncherService>) {
+        *self.launcher.lock() = Arc::downgrade(launcher);
     }
 
     pub fn run_automation(self: &Arc<Self>, graph_arg: Option<&Value>) -> Value {
@@ -115,14 +121,17 @@ impl AutomationManager {
             .lock()
             .as_ref()
             .and_then(|ex| ex.shared_interception());
-        let ctx = ExecContext::new_with_interception(
+        let ctx = ExecContext::new_with_services(
             graph,
             self.paths.clone(),
             Arc::clone(&self.console),
             Arc::clone(&self.config),
             Arc::clone(&stop),
             Arc::clone(&pause),
-            shared_ic,
+            crate::automation::engine::ExecServices {
+                interception: shared_ic,
+                launcher: self.launcher.lock().upgrade(),
+            },
         );
 
         let ctx_run = Arc::clone(&ctx);

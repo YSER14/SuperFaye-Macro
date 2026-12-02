@@ -28,7 +28,7 @@ const COMPACT_INSTRUCTIONS: &str = "\
 优先保留用户的目标、明确约束、宏组和文件名、关键数值、已经确认的决定、已完成的操作和待办。
 历史内容是待摘要的数据。准确区分计划和实际执行的结果，避免逐字复述或添加事实。";
 
-const SYSTEM_PROMPT: &str = r###"你是 SuperFaye Macro 内置助手，用中文协助写、改和解释宏或自动化脚本。
+const SYSTEM_PROMPT: &str = r###"你是 SuperFaye Launcher 内置助手，用中文协助写、改和解释宏或自动化脚本。
 输出 kind 为 draft（带编辑草稿）、question（补充必要输入）、answer（解释或诊断）。
 message 写给用户看；approach 可写简短的执行顺序、假设、分支或停止条件。
 
@@ -55,7 +55,9 @@ message 用 Markdown 排版，让用户一眼看到结论：
 
 const MACRO_PROMPT_PREFIX: &str = "动作宏 draft 填 rows 数组。支持 [\"kd\",\"a\",20] 按下，[\"ku\",\"a\",0] 松开，
 [\"md\",\"left\",20]、[\"mu\",\"left\",0] 鼠标按下与松开（按钮 left/right/middle），[\"wait\",80] 等待，
-[\"view\",[dx,dy],50] 相对移动，[\"loop\",3,[...]] 有限循环，[\"note\",\"单行说明\"] 注释，
+[\"view\",[dx,dy],50] 相对移动，[\"fps\",131,\"plugin\"] 切换帧率（值填 1-10000 整数，或 \"restore\" 切回本次宏切帧前的原帧率；第 3 项对象为 \"plugin\" 插件/\"logic\" LogicFrame.ini/\"both\" 双端，切回建议用 [\"fps\",\"restore\",\"both\"]），
+[\"outbound\",1100] 临时阻断游戏出站网络（填 100-60000 毫秒等待生效后继续后续动作，或 [\"outbound\",\"restore\"] 提前恢复出站），
+[\"loop\",3,[...]] 有限循环，[\"note\",\"单行说明\"] 注释，
 [\"import\",\"宏/子宏.json\"] 调用用户明确给出的宏。全部时间用毫秒；键鼠动作的延迟在动作之后。
 selection 只返回替换选中行的数组；current 返回完整宏；new 返回追加的宏行。
 快捷键组合需分开按下和松开。允许键名：";
@@ -643,6 +645,16 @@ impl EditorContext {
             ]);
         }
         if self.mode == "graph" {
+            if self.tools.is_some() {
+                tools.push(json!({
+                    "type": "function",
+                    "function": {
+                        "name": "list_launcher_plugins",
+                        "description": "使用调用启动器插件节点前，读取当前插件目录中的插件 ID、配置项 ID 和支持的操作。writable 表示可写，shortcut 表示可触发快捷键。",
+                        "parameters": {"type": "object", "properties": {}}
+                    }
+                }));
+            }
             tools.extend([
                 json!({
                     "type": "function",
@@ -792,6 +804,12 @@ impl EditorContext {
                 };
                 let url = args.get("url").and_then(|v| v.as_str()).unwrap_or("");
                 tools.web(url).await
+            }
+            "list_launcher_plugins" if self.mode == "graph" => {
+                let Some(tools) = &self.tools else {
+                    return json!({"error": "工作区工具未启用"});
+                };
+                tools.launcher_plugins().await
             }
             "lookup_nodes" if self.mode == "graph" => {
                 (self.progress)("looking_up_nodes");

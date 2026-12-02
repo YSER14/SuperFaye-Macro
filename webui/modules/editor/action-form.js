@@ -1,6 +1,6 @@
 import { state } from '../core/state.js';
 import { q } from '../core/dom.js';
-import { parseNumber, parseLoopCount, isContainerAction, cloneAction } from './action-model.js';
+import { parseNumber, parseLoopCount, isContainerAction, cloneAction, parseFpsSettingInput, parseFpsTargetInput, parseOutboundSettingInput } from './action-model.js';
 import { ACTION_FORM_DEFAULTS, ACTION_FORM_UI } from '../core/constants.js';
 
 export function getDefaultForType(type) {
@@ -54,6 +54,19 @@ export function fillActionEditorByAction(action) {
 
   if (type === 'wait') {
     q('#actionArg1').value = String(action[1] ?? 50);
+    q('#actionArg2').value = '';
+    return;
+  }
+
+  if (type === 'fps') {
+    const defaultTarget = String(action[1] ?? '').trim().toLowerCase() === 'restore' ? 'both' : 'plugin';
+    q('#actionArg1').value = String(action[1] ?? '131');
+    q('#actionArg2').value = String(action[2] ?? defaultTarget);
+    return;
+  }
+
+  if (type === 'outbound') {
+    q('#actionArg1').value = String(action[1] ?? '1100');
     q('#actionArg2').value = '';
     return;
   }
@@ -119,6 +132,29 @@ export function buildActionFromInputs(options = {}) {
   if (type === 'wait') {
     const ms = Math.max(0, parseNumber(arg1 || '50', 50));
     return ['wait', ms];
+  }
+
+  if (type === 'fps') {
+    const setting = parseFpsSettingInput(arg1);
+    if (setting == null) {
+      throw new Error('fps 指令请填写 1–10000 的帧率或 restore（切回原帧率）');
+    }
+    const target = parseFpsTargetInput(arg2, setting === 'restore' ? 'both' : 'plugin');
+    if (target == null) {
+      throw new Error('作用对象仅支持 plugin（插件）、logic（逻辑）或 both（双端）');
+    }
+    if (target === 'logic' && setting === 'off') {
+      throw new Error('逻辑帧率 (logic) 不支持关闭开关，请填写帧率、restore，或将对象改为 plugin');
+    }
+    return ['fps', setting, target];
+  }
+
+  if (type === 'outbound') {
+    const setting = parseOutboundSettingInput(arg1);
+    if (setting == null) {
+      throw new Error('outbound 指令请填写 100–60000 毫秒时长，或 restore（恢复出站）');
+    }
+    return ['outbound', setting];
   }
 
   if (type === 'view') {

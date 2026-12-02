@@ -4,6 +4,7 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use serde_json::{Value, json};
 
+use crate::launcher::{MacroFpsSetting, MacroOutboundSetting, parse_macro_fps_row, parse_macro_outbound_row};
 use crate::macro_io::brands::{
     MacroSourceKind, detect_macro_source_kind, parse_logitech_ghub_json, parse_logitech_lua,
     parse_logitech_xml, parse_razer_xml,
@@ -921,6 +922,27 @@ fn row_to_node(b: &mut GraphBuilder, row: &Value, x: i64, y: i64) -> Option<Stri
                 x,
                 y,
             ))
+        }
+        "fps" => {
+            let desc = match parse_macro_fps_row(arr) {
+                Ok((MacroFpsSetting::Off, target)) => format!("关闭解帧 ({})", target.label()),
+                Ok((MacroFpsSetting::Restore, target)) => format!("切回帧率 ({})", target.label()),
+                Ok((MacroFpsSetting::Fps(fps), target)) => format!("{fps} FPS ({})", target.label()),
+                Err(err) => err,
+            };
+            b.warn(format!("切帧动作（{desc}）未直接转为画布节点，已保留为画布注释"));
+            b.note(&format!("切帧：{desc}"), x, y);
+            None
+        }
+        "outbound" => {
+            let desc = match parse_macro_outbound_row(arr) {
+                Ok(MacroOutboundSetting::PauseMs(ms)) => format!("阻断出站 {ms}ms"),
+                Ok(MacroOutboundSetting::Restore) => "恢复出站连接".to_string(),
+                Err(err) => err,
+            };
+            b.warn(format!("出站网络控制（{desc}）未直接转为画布节点，已保留为画布注释"));
+            b.note(&format!("网络：{desc}"), x, y);
+            None
         }
         _ => {
             b.warn(format!("未知的宏行 {row}，已保留为画布注释"));

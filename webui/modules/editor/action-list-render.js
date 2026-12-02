@@ -563,6 +563,8 @@ function renderBlockRows(list) {
         mu: '鼠标↑',
         wait: '等待',
         view: '视角',
+        fps: '帧率',
+        outbound: '网络',
         import: '子宏',
         note: '注释',
       };

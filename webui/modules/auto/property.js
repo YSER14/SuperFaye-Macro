@@ -35,7 +35,7 @@
                 '<div class="prop-node-color" style="background:' + _propEscapeHtml(def ? def.color : '#888') + '"></div>' +
                 '<div>' +
                   '<div class="prop-node-title">' + _propEscapeHtml(node.title || defName) + '</div>' +
-                  '<div class="prop-node-type" title="节点类型：' + _propEscapeHtml(defKeyText) + '">' + _propEscapeHtml(defName) + ' #' + _propEscapeHtml(node.id) + '</div>' +
+                  '<div class="prop-node-type" title="节点类型：' + _propEscapeHtml(defKeyText) + '"><span>' + _propEscapeHtml(defName) + '</span> #' + _propEscapeHtml(node.id) + '</div>' +
                 '</div>' +
               '</div>';
 
@@ -89,6 +89,7 @@
             container.innerHTML = html;
 
             this._bindEvents(container, node, schema);
+            if (defKey === 'plugin/launcher_plugin') this._loadLauncherPluginOptions(container, node);
             var self = this;
             container.querySelectorAll('[data-prop-action]').forEach(function(btn) {
                 btn.addEventListener('click', function() {
@@ -392,7 +393,11 @@
                         html += this._renderNumberField(key, schema, val, varBadge, node.properties, node);
                         break;
                     case 'string':
-                        if (Array.isArray(schema.options) && schema.options.length) {
+                        if (schema.format === 'launcher_plugin' || schema.format === 'launcher_plugin_field') {
+                            html += '<div class="prop-field"><label class="prop-field-label">' +
+                                _propFieldLabel(schema, key) + '</label><select data-key="' + key +
+                                '"><option value="">正在读取插件…</option></select></div>';
+                        } else if (Array.isArray(schema.options) && schema.options.length) {
                             html += this._renderEnumField(key, schema, val, varBadge, node);
                         } else {
                             html += this._renderStringField(key, schema, val, varBadge, node);
@@ -420,6 +425,34 @@
 
             html += '</div></div>';
             return html;
+        },
+
+        _loadLauncherPluginOptions: async function(container, node) {
+            const pluginSelect = container.querySelector('select[data-key="plugin_id"]');
+            const fieldSelect = container.querySelector('select[data-key="field"]');
+            if (!pluginSelect || !fieldSelect) return;
+            const show = (select, entries, current, placeholder) => {
+                const options = [new Option(placeholder, ''), ...entries.map((item) => new Option(item.name, item.id))];
+                if (current && !entries.some(({id}) => id === current)) options.push(new Option(`当前不可用：${current}`, current));
+                select.replaceChildren(...options);
+                select.value = current || '';
+            };
+            try {
+                const response = await window.pywebview?.api?.launcher_workflow_plugins?.();
+                if (!container.contains(pluginSelect)) return;
+                if (!response?.ok) throw Error(response?.error || '启动器插件目录不可用');
+                const plugins = response.plugins || [];
+                const {plugin_id: id, field, operation = 'read'} = node.properties;
+                const plugin = plugins.find((item) => item.id === id);
+                const fields = (plugin?.fields || []).filter((item) => operation === 'read' ||
+                    (operation === 'write' ? item.writable : item.shortcut));
+                show(pluginSelect, plugins, id, plugins.length ? '选择插件' : '插件目录为空');
+                show(fieldSelect, fields, field, operation === 'read' ? '读取插件状态' : '选择配置项');
+            } catch (err) {
+                if (!container.contains(pluginSelect)) return;
+                show(pluginSelect, [], node.properties.plugin_id, err.message);
+                show(fieldSelect, [], node.properties.field, '插件目录不可用');
+            }
         },
 
         _checkShowWhen: function(showWhen, allParams) {
@@ -795,6 +828,11 @@
             container.querySelectorAll('select[data-key]').forEach(function(sel) {
                 sel.addEventListener('change', function() {
                     var key = sel.dataset.key;
+                    if ((node._defKey || node.type) === 'plugin/launcher_plugin' &&
+                        (key === 'plugin_id' || key === 'operation') && node.properties[key] !== sel.value) {
+                        node.properties.field = '';
+                        _syncInlineField('field', '');
+                    }
                     node.properties[key] = sel.value;
                     _syncInlineField(key, sel.value);
                     _markPropDirty();

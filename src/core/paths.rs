@@ -1,6 +1,6 @@
 use std::path::{Component, Path, PathBuf};
 
-/// Resolved filesystem layout for SuperFaye Macro runtime files and configurations.
+/// Resolved filesystem layout for SuperFaye Launcher runtime files and configurations.
 #[derive(Debug, Clone)]
 pub struct AppPaths {
     pub project_root: PathBuf,
@@ -20,10 +20,8 @@ pub struct AppPaths {
 }
 
 impl AppPaths {
-    /// Detect project root by walking up from executable dir and current working dir
-    /// until a folder containing `webui/index.html` is found.
-    pub fn detect() -> Self {
-        let project_root = find_project_root();
+    /// Build a sandboxed `AppPaths` rooted at `project_root`.
+    pub fn from_root(project_root: PathBuf) -> Self {
         let webui_dir = project_root.join("webui");
         let macros_dir = project_root.join("宏");
         let appdata_dir = project_root.join("appdata");
@@ -60,6 +58,12 @@ impl AppPaths {
         }
     }
 
+    /// Detect project root by walking up from executable dir and current working dir
+    /// until a folder containing `webui/index.html` is found.
+    pub fn detect() -> Self {
+        Self::from_root(find_project_root())
+    }
+
     /// Ensure standard runtime directories exist on disk.
     pub fn ensure_dirs(&self) -> std::io::Result<()> {
         for dir in [
@@ -69,10 +73,38 @@ impl AppPaths {
             &self.automation_dir,
             &self.templates_dir,
             &self.logs_dir,
+            &self.launcher_data_dir(),
+            &self.launcher_presets_dir(),
+            &self.launcher_server_cache_dir(),
         ] {
             std::fs::create_dir_all(dir)?;
         }
         Ok(())
+    }
+
+    /// Path to persisted launcher settings JSON (`webui_launcher_config.json`).
+    pub fn launcher_config_path(&self) -> PathBuf {
+        self.project_root.join("webui_launcher_config.json")
+    }
+
+    /// Base runtime directory for launcher state, presets, and server caches.
+    pub fn launcher_data_dir(&self) -> PathBuf {
+        self.appdata_dir.join("launcher")
+    }
+
+    /// Default built-in plugin directory under `project_root/Plugins`.
+    pub fn default_plugins_dir(&self) -> PathBuf {
+        self.project_root.join("Plugins")
+    }
+
+    /// Storage directory for plugin configuration presets.
+    pub fn launcher_presets_dir(&self) -> PathBuf {
+        self.launcher_data_dir().join("presets")
+    }
+
+    /// Cache directory for channel SDK packages and server switch staging.
+    pub fn launcher_server_cache_dir(&self) -> PathBuf {
+        self.launcher_data_dir().join("server_cache")
     }
 
     /// Reject symlinks / Windows reparse points for `path` if it exists on disk.

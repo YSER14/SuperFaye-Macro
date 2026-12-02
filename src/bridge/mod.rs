@@ -1,6 +1,8 @@
 pub mod config_store;
 mod fonts;
 pub mod group_lib;
+pub mod launcher_api;
+mod lyre_api;
 pub mod macros_api;
 pub mod metadata;
 pub mod overlay_api;
@@ -24,6 +26,7 @@ use crate::core::console::RingConsole;
 use crate::core::paths::AppPaths;
 use crate::core::response::{auto_err, auto_ok, err_detail, err_msg, ok_fields};
 use crate::executor::manager::ExecutorManager;
+use crate::launcher::LauncherService;
 use crate::macro_io::reverse::{import_macro_rows_payload, reverse_macro};
 use crate::overlay::runtime::OverlayRuntime;
 use crate::recorder::recorder_3d::RecorderService;
@@ -41,6 +44,8 @@ pub struct AppState {
     pub automation: Arc<AutomationManager>,
     pub assistant: AssistantManager,
     pub overlay: Arc<OverlayRuntime>,
+    pub launcher: Arc<LauncherService>,
+    pub lyre: Arc<crate::lyre::LyreService>,
     param_file_allowlist: Mutex<HashSet<PathBuf>>,
 }
 
@@ -73,6 +78,12 @@ impl AppState {
             Arc::clone(&group_lib),
         );
         let overlay = OverlayRuntime::new(paths.project_root.join("webui_overlay.json"));
+        let launcher = Arc::new(LauncherService::new(paths.clone(), Arc::clone(&console)));
+        launcher.start_config_watcher();
+        executor.attach_launcher(&launcher);
+        automation.attach_launcher(&launcher);
+        let lyre = Arc::new(crate::lyre::LyreService::new(&paths, Arc::clone(&console)));
+        lyre.start_hotkeys();
         Self {
             paths,
             console,
@@ -84,6 +95,8 @@ impl AppState {
             automation,
             assistant,
             overlay,
+            launcher,
+            lyre,
             param_file_allowlist: Mutex::new(HashSet::new()),
         }
     }
@@ -123,16 +136,20 @@ impl AppState {
 
     /// Dispatch a JS `window.pywebview.api.<method>(...args)` invocation.
     pub fn dispatch(&self, method: &str, args: Vec<Value>) -> Value {
+        if let Some(res) = lyre_api::dispatch(self, method, &args) {
+            return res;
+        }
         match method {
             // Base / Dashboard / Console / Group Lib
             "health" => ok_fields([
                 ("status", json!("ok")),
                 ("backend", json!("rust")),
-                ("app", json!("SuperFaye Macro")),
+                ("app", json!("SuperFaye Launcher")),
             ]),
             "get_dashboard_snapshot" => ok_fields([
                 ("active_macros", json!(self.executor.active_macro_count())),
                 ("recording", self.recorder.get_snapshot_counts()),
+                ("cryo_status", json!(self.executor.cryo_status())),
             ]),
             "poll_console" => {
                 let last_id = arg_u64(&args, 0, 0);
@@ -182,6 +199,7 @@ impl AppState {
                 );
                 self.executor.clear_all_cache();
                 self.executor.refresh_interception();
+                self.executor.refresh_cryo_detection();
                 res
             }
             "choose_param_import_file" => {
@@ -212,6 +230,7 @@ impl AppState {
                         .import_from(path, &self.paths.param_config_path);
                     self.executor.clear_all_cache();
                     self.executor.refresh_interception();
+                    self.executor.refresh_cryo_detection();
                     res
                 }
             }
@@ -219,6 +238,7 @@ impl AppState {
                 let res = self.config.reset_to_default(&self.paths.param_config_path);
                 self.executor.clear_all_cache();
                 self.executor.refresh_interception();
+                self.executor.refresh_cryo_detection();
                 res
             }
             "get_macro_runtime_profile" => self.config.get_macro_runtime_profile(),
@@ -271,9 +291,10 @@ impl AppState {
                 macros_api::import_macros_from_folder(&self.paths, arg_str(&args, 0, ""))
             }
             "choose_import_folder" => pick_import_folder(),
+            "reveal_macro_file" => macros_api::reveal_macro_file(&self.paths, arg_str(&args, 0, "")),
 
             // Bindings & Schemes
-            "list_bindings" => macros_api::list_bindings(&self.config, Some(&self.executor)),
+            "list_bindings" => macros_api::list_bindings(&self.paths, &self.config, Some(&self.executor)),
             "bind_macro" => {
                 let trigger = arg_str(&args, 0, "");
                 let res = macros_api::bind_macro(
@@ -632,6 +653,40 @@ impl AppState {
             ),
             "overlay_release_keys" => overlay_api::release_keys(&self.overlay),
 
+            // Game Launcher / Plugins / Server Switch
+            "launcher_get_overview" => launcher_api::get_overview(self, arg_bool(&args, 0, false)),
+            "launcher_scan_game_dirs" => launcher_api::scan_game_dirs(self),
+            "launcher_game_status" => launcher_api::game_status(self),
+            "launcher_launch_game" => launcher_api::launch_game(self),
+            "launcher_performance_action" => {
+                launcher_api::performance_action(self, arg_str(&args, 0, "status"))
+            }
+            "launcher_stop_game" => launcher_api::stop_game(self, args.first().and_then(Value::as_u64)),
+            "launcher_plugin_action" => launcher_api::plugin_action(
+                self, arg_str(&args, 0, "list"), args.get(1).unwrap_or(&Value::Null),
+            ),
+            "launcher_workflow_plugins" => match self.launcher.workflow_plugin_catalog() {
+                Ok(plugins) => ok_fields([("plugins", plugins)]),
+                Err(error) => err_msg(error),
+            },
+            "launcher_plugin_tool" => launcher_api::plugin_tool(
+                self, arg_str(&args, 0, ""), args.get(1).unwrap_or(&Value::Null),
+            ),
+            "launcher_pick_logic_frame" => launcher_api::pick_logic_frame(self),
+            "launcher_preset_action" => launcher_api::preset_action(
+                self, arg_str(&args, 0, "list"), args.get(1).unwrap_or(&Value::Null),
+            ),
+            "launcher_server_action" => launcher_api::server_action(
+                self, arg_str(&args, 0, "status"), args.get(1).and_then(Value::as_str),
+            ),
+            "launcher_get_config" => launcher_api::get_config(self),
+            "launcher_update_config" => {
+                launcher_api::update_config(self, args.first().unwrap_or(&Value::Null))
+            }
+            "launcher_pick_game_dir" => launcher_api::pick_game_dir(self),
+            "launcher_pick_plugins_dir" => launcher_api::pick_plugins_dir(self),
+            "launcher_reset_plugins_dir" => launcher_api::reset_plugins_dir(self),
+
             _ => {
                 self.console
                     .warn(format!("[Bridge] 未实现接口调用: {method}"));
@@ -644,7 +699,7 @@ impl AppState {
     }
 
     pub fn autostart_listeners(&self) {
-        self.console.info(">>> [系统] SuperFaye Macro Rust 后端已就绪");
+        self.console.info(">>> [系统] SuperFaye Launcher Rust 后端已就绪");
         if self
             .config
             .get_bool("webui", "AUTO_START_LISTENERS", true)
@@ -666,8 +721,9 @@ impl AppState {
         self.executor
             .stop_all_and_wait("退出软件", std::time::Duration::from_millis(500));
         let _ = self.executor.stop_listeners();
+        self.executor.stop_cryo_detection();
         self.recorder.shutdown();
-        self.console.info(">>> [系统] 正在关闭 SuperFaye Macro...");
+        self.console.info(">>> [系统] 正在关闭 SuperFaye Launcher...");
     }
 }
 
@@ -824,6 +880,101 @@ mod tests {
     }
 
     #[test]
+    fn automation_can_read_and_write_launcher_plugin_and_route_failures() {
+        use crate::automation::engine::{ExecContext, ExecServices, execute_graph};
+        use std::sync::atomic::AtomicBool;
+
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_for_scheme_tests(temp.path());
+        let root = temp.path().join("Plugins/FPS");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("FPS.dll"), [0_u8; 80]).unwrap();
+        let ini = root.join("config.ini");
+        let original = "[General]\nName=帧数显示\nFile=FPS.dll\n[ShowFPS]\nType=bool\nValue=0 ; keep\n[ToggleKey]\nType=key\nValue=118\n[Other]\nType=int\nValue=8\n";
+        std::fs::write(&ini, original).unwrap();
+
+        let listed = state.dispatch("launcher_workflow_plugins", vec![]);
+        let id = listed["plugins"][0]["id"].as_str().unwrap();
+        assert_eq!(id.replace('\\', "/"), "FPS/config.ini");
+        assert_eq!(listed["plugins"][0]["fields"][0]["writable"], true);
+        assert_eq!(listed["plugins"][0]["fields"][1]["shortcut"], true);
+
+        let graph = parse_graph(&json!({"graph": {"nodes": [
+            {"id":"start","type":"flow/start"},
+            {"id":"write","type":"plugin/launcher_plugin","params":{"operation":"write","plugin_id":id,"field":"ShowFPS","value":true}},
+            {"id":"read","type":"plugin/launcher_plugin","params":{"operation":"read","plugin_id":id,"field":"ShowFPS"}},
+            {"id":"bad","type":"plugin/launcher_plugin","params":{"operation":"write","plugin_id":id,"field":"Other","value":"9"}},
+            {"id":"end","type":"flow/end"}
+        ], "connections": [
+            {"from":{"node":"start","port":"next"},"to":{"node":"write","port":"in"},"type":"flow"},
+            {"from":{"node":"write","port":"next"},"to":{"node":"read","port":"in"},"type":"flow"},
+            {"from":{"node":"read","port":"next"},"to":{"node":"bad","port":"in"},"type":"flow"},
+            {"from":{"node":"bad","port":"failed"},"to":{"node":"end","port":"in"},"type":"flow"}
+        ]}}));
+        assert!(graph.errors.is_empty(), "{:?}", graph.errors);
+        let ctx = ExecContext::new_with_services(
+            graph, state.paths.clone(), Arc::clone(&state.console), Arc::clone(&state.config),
+            Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)),
+            ExecServices { launcher: Some(Arc::clone(&state.launcher)), ..Default::default() },
+        );
+        execute_graph(&ctx);
+        assert_eq!(ctx.safe_get_result("read.value"), Some(json!(true)));
+        assert_eq!(ctx.safe_get_result("read.enabled"), Some(json!(true)));
+        assert_eq!(ctx.safe_get_result("bad.result"), Some(json!(false)));
+        assert!(ctx.get_errors().is_empty());
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), original.replace("0 ; keep", "1 ; keep"));
+    }
+
+    #[test]
+    fn plugin_tools_use_the_selected_ini_and_configured_client() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_for_scheme_tests(temp.path());
+        let ini = temp.path().join("LogicFrame.ini");
+        std::fs::write(&ini, "[LogicalFps]\nValue=220 ; 保留\n").unwrap();
+        let info = state.launcher.select_logic_frame(&ini).unwrap();
+        let tools = |action: &str, value: Value| state.dispatch("launcher_plugin_tool", vec![json!(action), value]);
+        assert_eq!(tools("logic_status", Value::Null)["data"]["value"], "220");
+        let saved = tools("logic_save", json!({"path": info["path"], "revision": info["revision"], "value": 144}));
+        assert_eq!(saved["ok"], true);
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), "[LogicalFps]\nValue=144 ; 保留\n");
+        assert_eq!(tools("logic_save", json!({"path": info["path"], "revision": info["revision"], "value": 60}))["ok"], false);
+
+        assert_eq!(tools("outbound_status", Value::Null)["data"]["available"], false);
+        let exe = temp.path().join("YuanShen.exe");
+        std::fs::write(&exe, []).unwrap();
+        state.launcher.update_config(&json!({"game_dir": temp.path()})).unwrap();
+        let outbound = tools("outbound_status", Value::Null);
+        assert_eq!(outbound["data"]["target"], json!(exe));
+        assert_eq!(outbound["data"]["phase"], "idle");
+        assert_eq!(tools("outbound_start", json!({"target": "C:/unconfigured.exe", "duration_ms": 1000}))["ok"], false);
+        assert_eq!(tools("outbound_start", json!({"target": exe, "duration_ms": 60_001}))["ok"], false);
+        assert_eq!(tools("outbound_restore", Value::Null)["data"]["phase"], "idle");
+    }
+
+    #[test]
+    fn cryo_toggle_persists_and_reset_stops_monitor() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_for_scheme_tests(temp.path());
+        let status = || state.dispatch("get_dashboard_snapshot", vec![])["cryo_status"].clone();
+        assert_eq!(status(), "off");
+
+        let enabled = state.dispatch(
+            "update_global_params",
+            vec![json!({"executor": {"ENABLE_CRYO_DETECTION": true}})],
+        );
+        assert_eq!(enabled["ok"], true);
+        assert_ne!(status(), "off");
+        assert_ne!(status(), "error");
+        let saved = ConfigStore::load_or_default(&state.paths.param_config_path);
+        assert!(saved.get_bool("executor", "ENABLE_CRYO_DETECTION", false));
+
+        assert_eq!(state.dispatch("reset_global_params_to_default", vec![])["ok"], true);
+        assert_eq!(status(), "off");
+        let saved = ConfigStore::load_or_default(&state.paths.param_config_path);
+        assert!(!saved.get_bool("executor", "ENABLE_CRYO_DETECTION", true));
+    }
+
+    #[test]
     fn overlay_bridge_commands_round_trip_through_dispatch() {
         let temp = tempfile::tempdir().unwrap();
         let state = state_for_scheme_tests(temp.path());
@@ -870,6 +1021,43 @@ mod tests {
         assert_eq!(disabled["ok"], true);
         assert_eq!(disabled["settings"]["enabled"], false);
         assert_eq!(disabled["status"]["subscribed"], false);
+    }
+
+    #[test]
+    fn launcher_bridge_commands_and_branding_work() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_for_scheme_tests(temp.path());
+
+        let health = state.dispatch("health", vec![]);
+        assert_eq!(health["ok"], true);
+        assert_eq!(health["app"], "SuperFaye Launcher");
+
+        let overview = state.dispatch("launcher_get_overview", vec![]);
+        assert_eq!(overview["ok"], true);
+        assert_eq!(overview["overview"]["app_name"], "SuperFaye Launcher");
+        assert_eq!(overview["overview"]["phase"], 5);
+        assert_eq!(overview["overview"]["using_custom_plugins_dir"], false);
+        assert_eq!(overview["overview"]["capabilities"]["plugin_management"], true);
+        let perf = state.dispatch("launcher_performance_action", vec![json!("status")]);
+        assert_eq!(perf["ok"], true);
+        assert_eq!(perf["status"]["performance_mode"], true);
+        assert_eq!(perf["status"]["game_priority"], "below_normal");
+        assert_eq!(perf["status"]["trim_minutes"], 10);
+
+        let updated = state.dispatch(
+            "launcher_update_config",
+            vec![json!({
+                "plugins_dir": "E:\\SharedPlugins",
+                "selected_server_scheme": "bilibili",
+            })],
+        );
+        assert_eq!(updated["ok"], true);
+        assert_eq!(updated["using_custom_plugins_dir"], true);
+        assert_eq!(updated["config"]["selected_server_scheme"], "bilibili");
+
+        let reset = state.dispatch("launcher_reset_plugins_dir", vec![]);
+        assert_eq!(reset["ok"], true);
+        assert_eq!(reset["using_custom_plugins_dir"], false);
     }
 
     #[test]

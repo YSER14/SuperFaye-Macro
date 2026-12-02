@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self'; frame-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SuperFaye Macro</title>
+  <title>SuperFaye Launcher</title>
   <script src="theme.js"></script>
   <link rel="icon" type="image/png" href="assets/icon.png" />
   <link rel="stylesheet" href="theme.css" />
@@ -17,10 +17,10 @@
     <aside class="sidebar" id="appSidebar">
       <div class="sidebar-top">
         <div class="brand">
-          <div class="brand-mark"><img src="assets/icon.png" alt="SuperFaye Macro" /></div>
+          <div class="brand-mark"><img src="assets/icon.png" alt="SuperFaye Launcher" /></div>
           <div class="brand-text">
             <h1>SuperFaye</h1>
-            <p>Precision Macro</p>
+            <p>Launcher</p>
           </div>
         </div>
         <button id="btnToggleSidebar" class="icon-btn sidebar-collapse-btn" type="button" title="收起/展开侧边栏" aria-label="收起/展开侧边栏">
@@ -29,8 +29,22 @@
       </div>
 
       <nav class="tab-nav" id="tabNav" aria-label="主导航">
+        <div class="nav-group-label">启动器</div>
+        <button class="tab-btn active" data-tab="launch" type="button" title="游戏启动主页">
+          <span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg></span>
+          <span class="nav-label">游戏启动</span>
+        </button>
+        <button class="tab-btn" data-tab="plugins" type="button" title="插件配置与预设管理">
+          <span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/><path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/><circle cx="12" cy="12" r="4"/></svg></span>
+          <span class="nav-label">插件配置</span>
+        </button>
+        <button class="tab-btn" data-tab="game_settings" type="button" title="游戏路径、启动参数与服务器切换">
+          <span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a14 14 0 0 0 0 18"/><path d="M12 3a14 14 0 0 1 0 18"/></svg></span>
+          <span class="nav-label">游戏与切服</span>
+        </button>
+
         <div class="nav-group-label">工作区</div>
-        <button class="tab-btn active" data-tab="macro" type="button" title="宏绑定与方案">
+        <button class="tab-btn" data-tab="macro" type="button" title="宏绑定与方案">
           <span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span>
           <span class="nav-label">绑定与方案</span>
         </button>
@@ -47,6 +61,10 @@
           <span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="12" rx="2"/><path d="M6 9h.01"/><path d="M10 9h.01"/><path d="M14 9h.01"/><path d="M18 9h.01"/><path d="M8 13h8"/><path d="M8 21h8"/></svg></span>
           <span class="nav-label">键鼠浮层</span>
           <span id="navOverlayLiveDot" class="nav-dot" hidden title="浮层正在显示"></span>
+        </button>
+        <button class="tab-btn" data-tab="lyre" type="button" title="原神弹琴：曲库、21 键可视化与自动演奏">
+          <span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>
+          <span class="nav-label">原神弹琴</span>
         </button>
 
         <div class="nav-group-label">系统</div>
@@ -80,8 +98,8 @@
     <main class="main-panel">
       <header class="topbar">
         <div class="topbar-left">
-          <h2 id="topbarTitle" class="topbar-title">绑定与方案</h2>
-          <span id="topbarContext" class="topbar-context">方案与触发键管理</span>
+          <h2 id="topbarTitle" class="topbar-title">游戏启动</h2>
+          <span id="topbarContext" class="topbar-context">客户端状态与宏联动启动</span>
         </div>
 
         <div class="topbar-right">
@@ -114,8 +132,436 @@
         </div>
       </header>
 
+      <!-- ══ Tab 0A: 游戏启动主页 ═════════════════════════════════════════════ -->
+      <section class="tab-page active" data-tab-page="launch">
+        <div class="launcher-home-grid">
+          <section class="card launcher-hero-card">
+            <div class="launcher-hero-head">
+              <div class="launcher-hero-brand">
+                <span class="launcher-eyebrow">SUPERFAYE LAUNCHER</span>
+                <h3>游戏启动主页</h3>
+                <p id="launchHeroSubtitle" class="field-hint">正在读取本地配置与客户端状态…</p>
+              </div>
+              <div class="launcher-hero-actions">
+                <button id="btnLaunchGameHero" class="primary launcher-play-btn" type="button">
+                  <span class="launcher-play-title">启动游戏</span>
+                  <span id="launchPlayBadge" class="launcher-play-sub">正在读取进程状态…</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="launcher-stat-strip">
+              <div class="launcher-stat-chip">
+                <span class="launcher-stat-label">游戏目录</span>
+                <strong id="launchStatGameDir" class="launcher-stat-val">未配置</strong>
+              </div>
+              <div class="launcher-stat-chip">
+                <span class="launcher-stat-label">当前服务器</span>
+                <strong id="launchStatServer" class="launcher-stat-val">未识别</strong>
+              </div>
+              <div class="launcher-stat-chip">
+                <span class="launcher-stat-label">客户端版本</span>
+                <strong id="launchStatVersion" class="launcher-stat-val">未识别</strong>
+              </div>
+              <div class="launcher-stat-chip">
+                <span class="launcher-stat-label">目录占用空间</span>
+                <strong id="launchStatDisk" class="launcher-stat-val">—</strong>
+              </div>
+            </div>
+          </section>
+
+          <section class="card launcher-panel-card">
+            <div class="pane-head compact-head">
+              <h3>启动联动</h3>
+              <button id="btnGoLauncherPlugins" class="ghost-link-btn" type="button">前往插件中心 ↗</button>
+            </div>
+
+            <div class="launcher-setting-list">
+              <div class="overlay-row">
+                <div class="overlay-row-text">
+                  <strong>启动时开启全局宏监听</strong>
+                  <p class="field-hint">进入游戏时自动联动开启 SuperFaye 全局热键监听。</p>
+                </div>
+                <label class="switch">
+                  <input id="launchAutoListeners" type="checkbox" role="switch" aria-label="启动时开启全局宏监听" />
+                  <span class="switch-slider" aria-hidden="true"></span>
+                </label>
+              </div>
+
+              <div class="overlay-row">
+                <div class="overlay-row-text">
+                  <strong>启动时显示键鼠浮层</strong>
+                  <p class="field-hint">若已配置透明浮层，随游戏启动同步显示键鼠实时状态。</p>
+                </div>
+                <label class="switch">
+                  <input id="launchAutoOverlay" type="checkbox" role="switch" aria-label="启动时显示键鼠浮层" />
+                  <span class="switch-slider" aria-hidden="true"></span>
+                </label>
+              </div>
+
+              <div class="launcher-inline-grid">
+                <div class="field-item">
+                  <label for="launchPostAction">启动后窗口行为</label>
+                  <select id="launchPostAction">
+                    <option value="none">保持当前窗口</option>
+                    <option value="minimize">最小化启动器</option>
+                    <option value="exit">启动后自动退出</option>
+                  </select>
+                  <p id="launchExitHint" class="field-hint" hidden>退出启动器也会结束全局宏监听和键鼠浮层。</p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="card launcher-panel-card">
+            <div class="pane-head compact-head">
+              <h3>快速导航与状态</h3>
+              <button id="btnGoLauncherGameSettings" class="ghost-link-btn" type="button">游戏与切服设置 ↗</button>
+            </div>
+
+            <div class="launcher-quick-links">
+              <button id="btnQuickGoMacro" class="mini-btn" type="button">宏绑定与方案</button>
+              <button id="btnQuickGoEditor" class="mini-btn" type="button">宏工作台</button>
+              <button id="btnQuickGoOverlay" class="mini-btn" type="button">键鼠浮层</button>
+              <button id="btnRefreshLauncherHome" class="mini-btn" type="button">刷新状态</button>
+            </div>
+            <div class="field-item">
+              <label for="launcherQuickPreset">快速预设</label>
+              <select id="launcherQuickPreset"><option value="">选择插件预设</option></select>
+            </div>
+
+          </section>
+        </div>
+      </section>
+
+      <!-- ══ Tab 0B: 插件配置 ═════════════════════════════════════════════ -->
+      <section class="tab-page" data-tab-page="plugins">
+        <div class="plugins-page">
+          <div class="plugins-toolbar card">
+            <div class="plugins-toolbar-left">
+              <label class="plugins-target-label" for="launcherPluginSelect">配置目标</label>
+              <select id="launcherPluginSelect" class="plugins-target-select"><option value="">选择插件</option></select>
+              <button id="btnPluginSourceChip" class="plugins-source-chip" type="button" title="查看或修改插件目录与预设">
+                <span id="pluginsSourceBadge" class="count-badge">内置目录</span>
+              </button>
+            </div>
+
+            <div class="plugins-toolbar-right">
+              <div class="search-field plugins-filter-field">
+                <svg class="search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <input id="launcherPluginFilter" type="search" placeholder="筛选配置项…" autocomplete="off" aria-label="筛选插件配置项" />
+              </div>
+              <label class="plugins-inline-check" title="显示带有 (DEV) 标记的开发者配置项">
+                <input id="launcherPluginDev" type="checkbox" />
+                <span>开发选项</span>
+              </label>
+              <label class="plugins-inline-check" title="跳过游戏版本兼容性检查">
+                <input id="launcherIgnorePluginVersion" type="checkbox" />
+                <span>忽略版本</span>
+              </label>
+              <button id="btnScanPlugins" class="mini-btn" type="button" title="重新扫描插件目录">刷新</button>
+              <button id="btnPluginSystemTools" class="mini-btn" type="button" aria-expanded="false" aria-controls="pluginSystemTools" title="临时阻断游戏客户端出站连接">出站阻断</button>
+              <button id="btnTogglePluginTools" class="mini-btn" type="button" aria-expanded="false" aria-controls="pluginsToolsDrawer">
+                <span>目录与预设</span>
+                <span id="pluginsToolsAlertDot" class="plugins-alert-dot" hidden aria-hidden="true"></span>
+              </button>
+            </div>
+          </div>
+
+          <div id="pluginSystemTools" class="card plugins-tools-drawer" hidden>
+            <section class="plugins-tool-block" aria-labelledby="outboundPauseTitle">
+              <div class="plugins-tool-head">
+                <strong id="outboundPauseTitle">临时阻断出站</strong>
+                <span class="field-hint">仅作用于下方客户端，到时自动恢复</span>
+              </div>
+              <div class="plugins-outbound-row">
+                <input id="outboundPauseTarget" type="text" readonly placeholder="请先配置游戏客户端" aria-label="出站阻断目标" />
+                <div class="plugins-system-controls">
+                  <label>秒数 <input id="outboundPauseSeconds" type="number" step="0.1" min="0.1" max="60" value="1.1" required aria-label="出站阻断秒数" /></label>
+                  <button id="btnStartOutboundPause" class="mini-btn danger" type="button" disabled title="需要 Windows 管理员权限">开始阻断</button>
+                  <button id="btnRestoreOutboundPause" class="mini-btn" type="button" disabled>立即恢复</button>
+                </div>
+              </div>
+              <p id="outboundPauseStatus" class="field-hint" role="status"></p>
+            </section>
+          </div>
+
+          <div id="pluginsToolsDrawer" class="card plugins-tools-drawer" hidden>
+            <div class="plugins-tools-grid">
+              <div class="plugins-tool-block">
+                <div class="plugins-tool-head">
+                  <strong>插件目录来源</strong>
+                  <span class="field-hint">递归扫描 <code>**/config.ini</code>，可直接关联现有 FufuLauncher Plugins 目录</span>
+                </div>
+                <div class="input-with-btn">
+                  <input id="pluginsEffectiveDir" type="text" readonly placeholder="未配置" aria-label="当前生效的插件根目录" />
+                  <button id="btnPickPluginsDir" class="mini-btn primary" type="button">关联外部目录</button>
+                  <button id="btnResetPluginsDir" class="mini-btn" type="button">恢复内置</button>
+                </div>
+              </div>
+
+              <div class="plugins-tool-block">
+                <div class="plugins-tool-head">
+                  <strong>配置预设</strong>
+                  <span class="field-hint">保存并一键切换全部插件的启用状态与参数配置</span>
+                </div>
+                <div class="plugins-preset-row">
+                  <select id="launcherPluginPreset" aria-label="插件预设"><option value="">选择插件预设</option></select>
+                  <input id="launcherPresetName" type="text" maxlength="80" placeholder="预设名称（新建或重命名）" aria-label="预设名称" />
+                  <div class="inline-actions compact-actions">
+                    <button class="mini-btn primary" type="button" data-launcher-preset-action="create">新建</button>
+                    <button class="mini-btn" type="button" data-launcher-preset-action="apply">应用</button>
+                    <button class="mini-btn" type="button" data-launcher-preset-action="update">覆盖</button>
+                    <button class="mini-btn" type="button" data-launcher-preset-action="rename">重命名</button>
+                    <button class="mini-btn" type="button" data-launcher-preset-action="reset">恢复活动</button>
+                    <button class="mini-btn danger" type="button" data-launcher-preset-action="delete">删除</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="plugins-tools-foot">
+              <div class="inline-actions compact-actions">
+                <button id="btnDisableMismatchedPlugins" class="mini-btn" type="button">禁用不兼容插件</button>
+                <button id="btnQuarantinePlugins" class="mini-btn" type="button" hidden>隔离根目录散落文件</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="launcherPluginNotice" class="plugins-notice-bar" role="status" hidden></div>
+
+          <div class="plugins-workspace card">
+            <div id="pluginsHeroBar" class="plugins-hero-bar">
+              <div class="plugins-hero-left">
+                <div class="plugins-hero-icon" aria-hidden="true">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/><path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/><circle cx="12" cy="12" r="4"/></svg>
+                </div>
+                <div class="plugins-hero-info">
+                  <div class="plugins-hero-title-row">
+                    <h3 id="launcherPluginTitle">未选择插件</h3>
+                    <span id="launcherPluginCompatBadge" class="count-badge" hidden></span>
+                  </div>
+                  <p id="launcherPluginSummary" class="plugins-hero-sub">请选择插件以查看并配置参数。</p>
+                </div>
+              </div>
+
+              <div class="plugins-hero-right">
+                <div id="launcherPluginMeta" class="plugins-hero-meta" hidden>
+                  <span id="launcherPluginDevTag" class="plugins-meta-primary"></span>
+                  <span id="launcherPluginFileTag" class="plugins-meta-sub"></span>
+                </div>
+                <div class="plugins-hero-actions">
+                  <span id="launcherPluginSaveState" class="plugins-save-state" aria-live="polite"></span>
+                  <button id="btnSavePluginValues" class="mini-btn primary" type="button" hidden>保存配置</button>
+                  <div class="plugins-enable-control">
+                    <div class="plugins-enable-text">
+                      <strong>启用插件</strong>
+                      <span id="launcherPluginEnabledHint">启动游戏时加载插件</span>
+                    </div>
+                    <label class="switch">
+                      <input id="launcherPluginEnabled" type="checkbox" role="switch" aria-label="启用插件" disabled />
+                      <span class="switch-slider" aria-hidden="true"></span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div id="launcherPluginFields" class="plugins-dense-grid"></div>
+          </div>
+        </div>
+
+        <div id="pluginHelpPopover" class="plugins-help-popover" role="dialog" aria-modal="false" hidden>
+          <div class="plugins-help-popover-head">
+            <strong id="pluginHelpPopoverTitle">说明</strong>
+            <button id="btnClosePluginHelp" class="icon-btn" type="button" aria-label="关闭说明">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            </button>
+          </div>
+          <div id="pluginHelpPopoverBody" class="plugins-help-popover-body"></div>
+        </div>
+      </section>
+
+      <!-- ══ Tab 0C: 游戏与切服 ═════════════════════════════════════════════ -->
+      <section class="tab-page" data-tab-page="game_settings">
+        <div class="launcher-stack">
+          <section class="card launcher-panel-card">
+            <div class="pane-head">
+              <div class="pane-title-group">
+                <h3>游戏安装位置</h3>
+                <span id="gameDirStatusBadge" class="count-badge">未设置</span>
+              </div>
+              <div class="inline-actions compact-actions">
+                <button id="btnScanGameDirs" class="mini-btn" type="button">一键自动扫描</button>
+                <button id="btnPickGameDir" class="mini-btn primary" type="button">选择游戏目录</button>
+                <button id="btnClearGameDir" class="mini-btn danger" type="button">清除</button>
+              </div>
+            </div>
+
+            <div id="launcherGameMatches" class="field-item" hidden>
+              <label for="launcherScannedGameDir">找到多个游戏目录</label>
+              <div class="inline-actions">
+                <select id="launcherScannedGameDir"></select>
+                <button id="btnUseScannedGameDir" class="mini-btn" type="button">使用此目录</button>
+              </div>
+            </div>
+            <p id="launcherClientSummary" class="field-hint" aria-live="polite"></p>
+            <div class="launcher-inline-grid">
+              <div class="field-item">
+                <label for="launcherGameDirInput">游戏根目录（包含 YuanShen.exe / GenshinImpact.exe 与 config.ini）</label>
+                <input id="launcherGameDirInput" type="text" placeholder="例如：E:\miHoYo Launcher\games\Genshin Impact Game" />
+              </div>
+              <div class="field-item">
+                <label for="launcherCustomExeInput">自定义可执行文件名（可选，留空自动识别）</label>
+                <input id="launcherCustomExeInput" type="text" placeholder="例如：YuanShen.exe" />
+              </div>
+            </div>
+            <div class="inline-actions" style="margin-top: 10px;">
+              <button id="btnSaveGamePathManual" class="mini-btn" type="button">保存路径设置</button>
+            </div>
+          </section>
+
+          <section class="card launcher-panel-card">
+            <div class="pane-head compact-head">
+              <h3>启动参数与显示配置</h3>
+              <button id="btnSaveLaunchParams" class="mini-btn primary" type="button">保存启动参数</button>
+            </div>
+
+            <div class="launcher-inline-grid three-col">
+              <div class="field-item">
+                <label for="launchDisplayMode">窗口显示模式</label>
+                <select id="launchDisplayMode">
+                  <option value="borderless">无边框窗口 (-popupwindow)</option>
+                  <option value="fullscreen">独占全屏 (-screen-fullscreen 1)</option>
+                  <option value="windowed">窗口化 (-screen-fullscreen 0)</option>
+                </select>
+              </div>
+              <div class="field-item">
+                <label for="launchScreenWidth">宽度 (px，可选)</label>
+                <input id="launchScreenWidth" type="number" min="320" max="16384" placeholder="默认跟随系统" />
+              </div>
+              <div class="field-item">
+                <label for="launchScreenHeight">高度 (px，可选)</label>
+                <input id="launchScreenHeight" type="number" min="240" max="16384" placeholder="默认跟随系统" />
+              </div>
+            </div>
+
+            <div class="launcher-inline-grid three-col" style="margin-top: 10px;">
+              <div class="field-item">
+                <label for="launchMonitorIdx">显示器编号 (-monitor，可选)</label>
+                <select id="launchMonitorIdx"><option value="">使用游戏默认值</option></select>
+              </div>
+              <div class="field-item">
+                <label for="launchResolutionPreset">分辨率预设</label>
+                <select id="launchResolutionPreset">
+                  <option value="">使用游戏默认值</option>
+                  <option value="custom">自定义分辨率</option>
+                  <option value="1280x720">1280 × 720</option>
+                  <option value="1600x900">1600 × 900</option>
+                  <option value="1920x1080">1920 × 1080</option>
+                  <option value="2560x1440">2560 × 1440</option>
+                  <option value="3440x1440">3440 × 1440</option>
+                  <option value="3840x2160">3840 × 2160</option>
+                </select>
+              </div>
+              <div class="field-item">
+                <label for="launchHdrMode">游戏 HDR 注册表策略</label>
+                <select id="launchHdrMode">
+                  <option value="keep">保持游戏原有设置</option>
+                  <option value="enable">启动前强制开启 HDR</option>
+                  <option value="disable">启动前强制关闭 HDR</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="launcher-inline-grid" style="margin-top: 10px;">
+              <div class="overlay-row">
+                <div class="overlay-row-text">
+                  <strong>启用自定义附加参数</strong>
+                  <p class="field-hint">向游戏进程追加额外的命令行启动参数。</p>
+                </div>
+                <label class="switch">
+                  <input id="launchCustomArgsEnabled" type="checkbox" role="switch" aria-label="启用自定义附加参数" />
+                  <span class="switch-slider" aria-hidden="true"></span>
+                </label>
+              </div>
+              <div class="field-item">
+                <label for="launchCustomArgsInput">自定义命令行参数</label>
+                <input id="launchCustomArgsInput" type="text" placeholder='例如：-single-instance' />
+              </div>
+            </div>
+          </section>
+
+          <section class="card launcher-panel-card">
+            <div class="pane-head compact-head">
+              <h3>性能与稳定（游戏运行时）</h3>
+              <button id="btnTrimMemory" class="mini-btn" type="button">立即回收内存</button>
+            </div>
+            <p class="field-hint">
+              参考芙芙启动器的做法：不改游戏本体，只管理启动器自己——游戏运行时切换进程优先级、定期回收工作集，并暂停游戏目录统计，减少和游戏抢 CPU / 内存 / 磁盘。
+            </p>
+            <div class="overlay-row">
+              <div class="overlay-row-text">
+                <strong>游戏运行时启用性能模式</strong>
+                <p class="field-hint">检测到游戏进程后自动执行下列策略；游戏退出后自动恢复。</p>
+              </div>
+              <label class="switch">
+                <input id="launchPerformanceMode" type="checkbox" role="switch" aria-label="游戏运行时启用性能模式" />
+                <span class="switch-slider" aria-hidden="true"></span>
+              </label>
+            </div>
+            <div class="launcher-inline-grid">
+              <div class="field-item">
+                <label for="launchGamePriority">游戏运行时启动器优先级</label>
+                <select id="launchGamePriority">
+                  <option value="idle">空闲（最不影响游戏）</option>
+                  <option value="below_normal">低于正常（推荐）</option>
+                  <option value="normal">正常（芙芙默认）</option>
+                  <option value="above_normal">高于正常（宏更跟手）</option>
+                  <option value="high">高（不推荐）</option>
+                </select>
+              </div>
+              <div class="field-item">
+                <label for="launchMemoryTrimMinutes">内存回收间隔（分钟）</label>
+                <input id="launchMemoryTrimMinutes" type="number" min="3" max="60" step="1" value="10" />
+                <p class="field-hint">范围 3–60 分钟；窗口最小化时也会额外回收一次。</p>
+              </div>
+            </div>
+            <p id="launcherPerfStatus" class="field-hint" role="status"></p>
+          </section>
+
+          <section class="card launcher-panel-card">
+            <div class="pane-head compact-head">
+              <h3>服务器切换</h3>
+            </div>
+            <div class="launcher-inline-grid">
+              <div class="field-item">
+                <label for="launchTargetScheme">目标服务器</label>
+                <select id="launchTargetScheme">
+                  <option value="cn_official">国服官服</option>
+                  <option value="bilibili">Bilibili 服</option>
+                  <option value="oversea">国际服</option>
+                </select>
+              </div>
+              <div class="field-item">
+                <label for="launcherServerPhase">当前状态</label>
+                <output id="launcherServerPhase" aria-live="polite">—</output>
+              </div>
+            </div>
+            <progress id="launcherServerProgress" max="1" value="0" hidden></progress>
+            <p id="launcherServerNumbers" class="field-hint" hidden></p>
+            <div class="inline-actions">
+              <button id="btnPrepareServerChange" class="mini-btn primary" type="button" disabled>切换服务器</button>
+              <button id="btnApplyServerChange" class="mini-btn primary" type="button" hidden>开始转换</button>
+              <button id="btnCancelServerChange" class="mini-btn" type="button" hidden>取消</button>
+              <button id="btnRecoverServerChange" class="mini-btn" type="button" hidden>恢复未完成事务</button>
+            </div>
+          </section>
+        </div>
+      </section>
+
       <!-- ══ Tab 1: 绑定与方案 ══════════════════════════════════════════════ -->
-      <section class="tab-page active" data-tab-page="macro">
+      <section class="tab-page" data-tab-page="macro">
         <div class="macro-workspace">
           <aside class="card macro-lib-card">
             <div class="pane-head">
@@ -123,9 +569,14 @@
                 <h3>宏文件库</h3>
                 <span id="macroCountBadge" class="count-badge">0</span>
               </div>
-              <button id="btnRefreshMacros" class="icon-btn" type="button" title="刷新宏文件列表" aria-label="刷新宏文件列表">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></svg>
-              </button>
+              <div class="inline-actions compact-actions">
+                <button id="btnOpenMacrosDir" class="icon-btn" type="button" title="打开宏文件根目录" aria-label="打开宏文件根目录">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+                </button>
+                <button id="btnRefreshMacros" class="icon-btn" type="button" title="刷新宏文件列表" aria-label="刷新宏文件列表">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></svg>
+                </button>
+              </div>
             </div>
 
             <div class="search-field">
@@ -188,6 +639,12 @@
                   <div class="field-item field-span-2">
                     <label for="selectedMacroPath">当前选中宏</label>
                     <input id="selectedMacroPath" type="text" readonly placeholder="请在左侧选择一个宏文件" />
+                    <div class="macro-path-bar">
+                      <span class="macro-path-bar-label">文件路径</span>
+                      <input id="selectedMacroFullPath" class="macro-path-bar-input" type="text" readonly placeholder="选择宏或点击绑定后显示完整文件路径" aria-label="宏文件完整路径" />
+                      <button id="btnCopyMacroPath" class="mini-btn" type="button" disabled title="复制完整文件路径">复制</button>
+                      <button id="btnRevealMacroFile" class="mini-btn" type="button" disabled title="在资源管理器中定位该文件">定位</button>
+                    </div>
                   </div>
 
                   <div class="field-item">
@@ -274,6 +731,8 @@
                 </button>
                 <button id="btnClearActionList" class="history-btn history-btn--danger" type="button" title="清空整个动作列表（可撤销）">清空</button>
               </div>
+              <button id="btnCryoDetection" class="mini-btn cryo-detection-btn" type="button" aria-pressed="false" disabled
+                title="原神位于前台时识别血条旁的雪花，确认冰附着后以 0.85 倍节奏播放宏">冰附着识别</button>
             </div>
 
             <div class="editor-toolbar-right">
@@ -288,6 +747,15 @@
               <button id="btnReloadEditor" class="mini-btn" type="button">重新加载</button>
               <button id="btnSaveEditor" class="mini-btn primary" type="button">保存当前宏</button>
             </div>
+          </div>
+
+          <!-- 当前宏文件路径条 -->
+          <div class="editor-path-bar" id="editorPathBar">
+            <span class="macro-path-bar-label">文件路径</span>
+            <span id="editorMacroRelBadge" class="editor-path-rel-badge" title="项目内相对路径" hidden></span>
+            <input id="editorMacroFullPath" class="macro-path-bar-input" type="text" readonly placeholder="未选择宏文件 · 请在左侧「宏文件」或「绑定与方案」中选择" aria-label="当前编辑宏文件的完整路径" />
+            <button id="btnCopyEditorMacroPath" class="mini-btn" type="button" disabled title="复制当前宏文件完整路径">复制路径</button>
+            <button id="btnRevealEditorMacroFile" class="mini-btn" type="button" disabled title="在资源管理器中定位该文件">打开位置</button>
           </div>
 
           <!-- 三栏工作室主体 -->
@@ -319,6 +787,9 @@
                   <div class="inline-actions compact-actions">
                     <button id="btnEditorCreate" class="mini-btn primary" type="button">创建空宏</button>
                     <button id="btnRefreshEditorMacroBrowser" class="mini-btn" type="button">刷新目录</button>
+                    <button id="btnEditorOpenMacrosDir" class="icon-btn" type="button" title="打开宏文件根目录" aria-label="打开宏文件根目录">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+                    </button>
                   </div>
                   <div class="input-with-btn">
                     <input id="editorRenameName" type="text" placeholder="输入重命名文件名…" />
@@ -357,6 +828,8 @@
                       <option value="mu">鼠标松开</option>
                       <option value="wait">等待</option>
                       <option value="view">视角移动</option>
+                      <option value="fps">切换帧率</option>
+                      <option value="outbound">阻断出站</option>
                       <option value="loop">循环</option>
                       <option value="group">宏组</option>
                       <option value="import">调用子宏</option>
@@ -509,6 +982,19 @@
 
           <div class="card params-main-card">
             <div class="appearance-settings">
+              <div class="appearance-head">
+                <h3>界面外观</h3>
+                <p>界面语言与字体，改完立即生效，只保存在本机。</p>
+              </div>
+              <div>
+                <label for="uiLangSelect">界面语言</label>
+                <p id="uiLangHint" role="status">选择后立即生效并自动保存</p>
+              </div>
+              <div class="appearance-lang-controls">
+                <select id="uiLangSelect" aria-describedby="uiLangHint">
+                  <option value="zh-CN">简体中文</option>
+                </select>
+              </div>
               <div>
                 <label for="uiFontSelect">界面字体</label>
                 <p id="uiFontHint" role="status">选择后立即生效并自动保存</p>
@@ -814,6 +1300,175 @@
         </div>
       </section>
 
+      <!-- ══ Tab: 原神弹琴 ═════════════════════════════════════════════════ -->
+      <section class="tab-page" data-tab-page="lyre">
+        <div class="lyre-workspace">
+          <aside class="card lyre-library-card">
+            <div class="pane-head compact-head">
+              <div class="pane-title-group">
+                <h3>曲库</h3>
+                <span id="lyreSongCount" class="count-badge">0 首</span>
+              </div>
+              <button id="lyreBtnRefresh" class="mini-btn" type="button" title="重新扫描曲库目录">刷新</button>
+            </div>
+
+            <div class="search-field lyre-search-field">
+              <svg class="search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input id="lyreSongFilter" type="search" placeholder="搜索标题或文件名…" autocomplete="off" aria-label="搜索曲目" />
+            </div>
+
+            <div id="lyreSongList" class="lyre-song-list" role="group" aria-label="曲目列表"></div>
+            <p id="lyreSongEmpty" class="field-hint" hidden>曲库是空的，先导入 MIDI 或粘贴简谱</p>
+
+            <div class="lyre-library-actions">
+              <button id="lyreBtnImportFiles" class="mini-btn primary" type="button" title="选择 .mid / .midi / .txt 文件导入">导入文件</button>
+              <button id="lyreBtnImportText" class="mini-btn" type="button" title="粘贴数字简谱并保存为曲目">粘贴简谱</button>
+              <button id="lyreBtnOpenDir" class="mini-btn" type="button" title="在资源管理器中打开 songs 目录">打开曲库目录</button>
+              <button id="lyreBtnScanDuplicates" class="mini-btn" type="button" title="只读报告，不删除任何文件">扫描重复</button>
+              <button id="lyreBtnDedupe" class="mini-btn danger" type="button" title="按内容指纹与标题分组，删除多余重复曲目">一键去重</button>
+            </div>
+
+            <p id="lyreLibraryDir" class="field-hint lyre-dir-hint"></p>
+          </aside>
+
+          <div class="lyre-stage">
+            <section class="card lyre-song-card">
+              <div class="pane-head compact-head lyre-song-head-row">
+                <div class="pane-title-group">
+                  <h3 id="lyreSongTitle">未选择曲目</h3>
+                  <span id="lyreSongSourceBadge" class="lyre-chip" hidden></span>
+                  <span id="lyreSongWarnBadge" class="lyre-chip lyre-chip-warn" hidden></span>
+                </div>
+                <div class="lyre-stat-strip">
+                  <span class="lyre-stat"><span class="lyre-stat-label">音符</span><strong id="lyreStatNotes">—</strong></span>
+                  <span class="lyre-stat"><span class="lyre-stat-label">时长</span><strong id="lyreStatDuration">—</strong></span>
+                  <span class="lyre-stat"><span class="lyre-stat-label">BPM</span><strong id="lyreStatTempo">—</strong></span>
+                </div>
+              </div>
+
+              <p id="lyreSongSubtitle" class="field-hint">从左侧曲库选择一首曲目，或先导入 MIDI / 简谱。</p>
+              <p id="lyreClampHint" class="lyre-warn-line" role="status" hidden></p>
+
+              <div id="lyreKeyboard" class="lyre-keyboard" role="group" aria-label="二十一个琴键"></div>
+
+              <div class="lyre-timeline-block">
+                <div class="lyre-timeline-head">
+                  <span class="section-eyebrow">时间轴</span>
+                  <span id="lyreTimelineInfo" class="lyre-timeline-info">—</span>
+                </div>
+                <canvas id="lyreTimeline" class="lyre-timeline" height="56" role="img" aria-label="曲目事件密度与播放进度"></canvas>
+              </div>
+
+              <div class="lyre-play-row">
+                <div class="lyre-play-state">
+                  <span id="lyrePlayDot" class="lyre-dot" aria-hidden="true"></span>
+                  <span id="lyrePlayText" role="status">未播放</span>
+                </div>
+                <div class="inline-actions compact-actions">
+                  <button id="lyreBtnPlay" class="mini-btn primary" type="button">开始演奏</button>
+                  <button id="lyreBtnPreview" class="mini-btn" type="button" aria-pressed="false">试听</button>
+                  <button id="lyreBtnStop" class="mini-btn danger" type="button">停止</button>
+                </div>
+              </div>
+              <p class="lyre-hotkey-hint">游戏内可用 <kbd>F4</kbd> 重播上次曲目 · <kbd>F9</kbd> 停止 · <kbd>ESC</kbd> 紧急停止</p>
+              <p class="lyre-hotkey-hint">试听只在本机发声，不会操作游戏</p>
+            </section>
+
+            <section class="card lyre-params-card">
+              <div class="pane-head compact-head">
+                <div class="pane-title-group">
+                  <h3>演奏参数</h3>
+                  <span id="lyreSettingsState" class="field-hint" role="status"></span>
+                </div>
+                <span class="field-hint">改动即时保存</span>
+              </div>
+
+              <div class="lyre-params-grid">
+                <div class="lyre-field lyre-field-wide">
+                  <label for="lyreBpmNumber">速度 BPM</label>
+                  <div class="lyre-range-row">
+                    <input id="lyreBpmRange" type="range" min="20" max="300" step="1" value="100" aria-label="速度 BPM 滑块" />
+                    <input id="lyreBpmNumber" type="number" min="20" max="300" step="1" value="100" aria-label="速度 BPM" />
+                  </div>
+                  <p class="field-hint">默认跟随曲目自带速度；范围 20–300。</p>
+                </div>
+
+                <div class="lyre-field">
+                  <label for="lyreTransposeRange">整体八度</label>
+                  <div class="lyre-range-row lyre-range-row-inline">
+                    <input id="lyreTransposeRange" type="range" min="-2" max="2" step="1" value="0" aria-label="整体升降八度" />
+                    <span id="lyreTransposeValue" class="lyre-value-chip">标准</span>
+                  </div>
+                  <p class="field-hint">-2 降两个八度，+2 升两个八度；越界音自动夹到边缘八度。</p>
+                </div>
+
+                <div class="lyre-field">
+                  <label for="lyreHoldNumber">保持毫秒</label>
+                  <div class="lyre-range-row">
+                    <input id="lyreHoldRange" type="range" min="10" max="500" step="5" value="60" aria-label="按键保持毫秒滑块" />
+                    <input id="lyreHoldNumber" type="number" min="10" max="500" step="5" value="60" aria-label="按键保持毫秒" />
+                  </div>
+                  <p class="field-hint">每个音按下去的时长，10–500 毫秒。</p>
+                </div>
+
+                <div class="lyre-field">
+                  <label for="lyreDelayNumber">开始倒计时（秒）</label>
+                  <div class="lyre-range-row">
+                    <input id="lyreDelayRange" type="range" min="0" max="10" step="0.5" value="3" aria-label="开始倒计时滑块" />
+                    <input id="lyreDelayNumber" type="number" min="0" max="10" step="0.5" value="3" aria-label="开始倒计时秒" />
+                  </div>
+                  <p class="field-hint">留出切回游戏的准备时间，0–10 秒。</p>
+                </div>
+
+                <div class="lyre-field">
+                  <label for="lyreStaggerNumber">和弦错开（毫秒）</label>
+                  <div class="lyre-range-row">
+                    <input id="lyreStaggerRange" type="range" min="0" max="50" step="1" value="4" aria-label="和弦错开毫秒滑块" />
+                    <input id="lyreStaggerNumber" type="number" min="0" max="50" step="1" value="4" aria-label="和弦错开毫秒" />
+                  </div>
+                  <p class="field-hint">同时按多个键时的间隔，0–50 毫秒。</p>
+                </div>
+
+                <div class="lyre-toggles">
+                  <div class="lyre-toggle">
+                    <div class="lyre-toggle-text">
+                      <strong>循环播放</strong>
+                      <p class="field-hint">播完自动从头再来，直到手动停止。</p>
+                    </div>
+                    <label class="switch">
+                      <input id="lyreLoopSwitch" type="checkbox" role="switch" aria-label="循环播放" />
+                      <span class="switch-slider" aria-hidden="true"></span>
+                    </label>
+                  </div>
+
+                  <div class="lyre-toggle">
+                    <div class="lyre-toggle-text">
+                      <strong>仅检测游戏窗口</strong>
+                      <p class="field-hint">开始前校验前台窗口是不是原神 / 星穹铁道 / 鸣潮，避免弹到别的窗口。</p>
+                    </div>
+                    <label class="switch">
+                      <input id="lyreFocusSwitch" type="checkbox" role="switch" aria-label="仅检测游戏窗口" />
+                      <span class="switch-slider" aria-hidden="true"></span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="card lyre-log-card">
+              <div class="pane-head compact-head">
+                <div class="pane-title-group">
+                  <h3>日志</h3>
+                  <span id="lyreLogCount" class="count-badge">0</span>
+                </div>
+                <button id="lyreBtnClearLog" class="mini-btn" type="button">清空</button>
+              </div>
+              <div id="lyreLog" class="lyre-log" role="log" aria-live="polite"></div>
+            </section>
+          </div>
+        </div>
+      </section>
+
       <!-- ══ Tab 4: 系统控制台 ══════════════════════════════════════════════ -->
       <section class="tab-page" data-tab-page="console">
         <div class="card console-card">
@@ -849,6 +1504,7 @@
       <section class="tab-page automation-page" data-tab-page="automation">
         <iframe id="automationFrame" src="automation_editor.html" title="节点自动化编辑器"></iframe>
       </section>
+
     </main>
   </div>
 

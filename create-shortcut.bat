@@ -14,7 +14,7 @@ set "ROOT_DIR=%~dp0"
 if "%ROOT_DIR:~-1%"=="\" set "ROOT_DIR=%ROOT_DIR:~0,-1%"
 
 set "ICON_SRC=%ROOT_DIR%\webui\assets\icon.ico"
-set "ICON_CACHE=%LOCALAPPDATA%\MacroDriver-Rust"
+set "ICON_CACHE=%LOCALAPPDATA%\SuperFaye-Launcher"
 set "ICON_DST=%ICON_CACHE%\icon.ico"
 
 if exist "%ICON_SRC%" (
@@ -24,7 +24,7 @@ if exist "%ICON_SRC%" (
 
 if not exist "%ICON_DST%" set "ICON_DST=%ICON_SRC%"
 
-set "EXE_PATH=%ROOT_DIR%\superfaye-macro.exe"
+set "EXE_PATH=%ROOT_DIR%\superfaye-launcher.exe"
 set "BAT_PATH=%ROOT_DIR%\start.bat"
 
 set "SF_ROOT=%ROOT_DIR%"
@@ -37,7 +37,7 @@ powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ^
   "$ErrorActionPreference = 'Stop';" ^
   "$desktop = [Environment]::GetFolderPath('Desktop');" ^
   "if (-not $desktop) { throw '无法定位桌面目录'; }" ^
-  "$lnkPath = Join-Path $desktop 'SuperFaye Macro.lnk';" ^
+  "$lnkPath = Join-Path $desktop 'SuperFaye Launcher.lnk';" ^
   "$shell = New-Object -ComObject WScript.Shell;" ^
   "$sc = $shell.CreateShortcut($lnkPath);" ^
   "$q = [char]34;" ^
@@ -50,7 +50,7 @@ powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ^
   "}" ^
   "$sc.WorkingDirectory = $env:SF_ROOT;" ^
   "if (Test-Path -LiteralPath $env:SF_ICON) { $sc.IconLocation = $env:SF_ICON + ',0'; }" ^
-  "$sc.Description = 'SuperFaye Macro - Windows 键鼠宏编辑器与自动化工作台';" ^
+  "$sc.Description = 'SuperFaye Launcher - 游戏启动器、插件管理与键鼠宏自动化工作台';" ^
   "$sc.Save();" ^
   "Write-Host ('[完成] 已创建桌面快捷方式: ' + $lnkPath);" ^
   "if (Test-Path -LiteralPath $env:SF_ICON) { Write-Host ('[图标] ' + $env:SF_ICON); }"

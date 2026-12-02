@@ -6,6 +6,8 @@ mod bridge;
 mod core;
 mod engine;
 mod executor;
+mod launcher;
+mod lyre;
 mod macro_io;
 mod overlay;
 mod recorder;
@@ -21,6 +23,15 @@ use core::console::RingConsole;
 use core::paths::AppPaths;
 
 fn main() {
+    if let Some(code) = lyre::handle_cli() {
+        std::process::exit(code);
+    }
+    if let Some(code) = launcher::handle_outbound_pause_command() {
+        std::process::exit(code);
+    }
+    if let Some(code) = launcher::handle_stop_game_command() {
+        std::process::exit(code);
+    }
     let smoke = std::env::args_os().any(|arg| arg == "--smoke-health");
     #[cfg(not(debug_assertions))]
     if smoke {
@@ -43,7 +54,7 @@ fn main() {
             std::process::exit(1);
         }
         eprintln!("{message}");
-        webview_host::show_error_dialog("SuperFaye Macro 启动失败", &message);
+        webview_host::show_error_dialog("SuperFaye Launcher 启动失败", &message);
         std::process::exit(1);
     }
     let console = Arc::new(RingConsole::default());
@@ -58,7 +69,7 @@ fn main() {
     if let Err(err) = webview_host::run_desktop_app(state) {
         let message = format!("启动桌面窗口失败:\n\n{err}");
         eprintln!("{message}");
-        webview_host::show_error_dialog("SuperFaye Macro 启动失败", &message);
+        webview_host::show_error_dialog("SuperFaye Launcher 启动失败", &message);
         std::process::exit(1);
     }
 }

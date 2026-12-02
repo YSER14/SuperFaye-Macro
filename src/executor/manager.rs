@@ -21,8 +21,10 @@ use crate::engine::input_interception::InterceptionContext;
 use crate::engine::precision::{bind_thread_reverse_core, boost_thread_priority_ex, now_ns};
 use crate::executor::compiler::{CompiledStep, batch_compiled_macro, compile_macro};
 use crate::executor::runner::{ExecOptions, HardwareInputSender, InputSender, OwnedInputSender, execute_macro_repeated};
+use crate::launcher::LauncherService;
 use crate::macro_io::parser::{MacroFileStamp, MacroSources};
 use crate::recorder::recorder_3d::RecorderService;
+use super::cryo::CryoMonitor;
 
 pub(crate) struct CachedCompilation {
     config_rev: u64,
@@ -141,6 +143,7 @@ pub struct ExecutorManager {
     console: Arc<RingConsole>,
     config: Arc<ConfigStore>,
     interception: Mutex<Option<Arc<InterceptionContext>>>,
+    cryo: CryoMonitor,
     cache: Mutex<HashMap<String, Arc<CachedCompilation>>>,
     active_instances: Mutex<HashMap<u64, MacroInstance>>,
     pressed_keys: Mutex<HashMap<String, PressedKey>>,
@@ -158,6 +161,7 @@ pub struct ExecutorManager {
     mock_sender: Mutex<Option<Arc<dyn InputSender>>>,
     recorder: Mutex<Weak<RecorderService>>,
     automation: Mutex<Weak<AutomationManager>>,
+    launcher: Mutex<Weak<LauncherService>>,
 }
 
 impl ExecutorManager {
@@ -171,6 +175,7 @@ impl ExecutorManager {
             console,
             config,
             interception: Mutex::new(None),
+            cryo: CryoMonitor::default(),
             cache: Mutex::new(HashMap::new()),
             active_instances: Mutex::new(HashMap::new()),
             pressed_keys: Mutex::new(HashMap::new()),
@@ -187,9 +192,25 @@ impl ExecutorManager {
             mock_sender: Mutex::new(None),
             recorder: Mutex::new(Weak::new()),
             automation: Mutex::new(Weak::new()),
+            launcher: Mutex::new(Weak::new()),
         });
         mgr.refresh_interception();
+        mgr.refresh_cryo_detection();
         mgr
+    }
+
+    pub fn refresh_cryo_detection(&self) {
+        if let Err(err) = self.cryo.refresh(|| self.config.get_bool("executor", "ENABLE_CRYO_DETECTION", false)) {
+            self.console.warn(format!("[冰附着识别] 无法启动检测线程：{err}"));
+        }
+    }
+
+    pub fn cryo_status(&self) -> &'static str {
+        self.cryo.status()
+    }
+
+    pub fn stop_cryo_detection(&self) {
+        let _ = self.cryo.refresh(|| false);
     }
 
     /// Synchronize the Interception driver handle with `executor.USE_INTERCEPTION` settings.
@@ -226,6 +247,10 @@ impl ExecutorManager {
 
     pub(crate) fn attach_automation(&self, automation: &Arc<AutomationManager>) {
         *self.automation.lock() = Arc::downgrade(automation);
+    }
+
+    pub(crate) fn attach_launcher(&self, launcher: &Arc<LauncherService>) {
+        *self.launcher.lock() = Arc::downgrade(launcher);
     }
 
     pub fn shared_interception(&self) -> Option<Arc<InterceptionContext>> {
@@ -360,6 +385,9 @@ impl ExecutorManager {
         }
         hub.stop_if_unused();
         self.pressed_keys.lock().clear();
+        if let Some(launcher) = self.launcher.lock().upgrade() {
+            launcher.clear_held_plugin_vks();
+        }
     }
 
     pub fn get_listener_state(&self) -> Value {
@@ -459,13 +487,20 @@ impl ExecutorManager {
         match ev {
             HookEvent::Key {
                 name,
+                vk,
                 pressed,
                 is_self_injected,
+                is_injected,
                 ts_ns,
                 ..
             } => {
                 if *is_self_injected {
                     return;
+                }
+                if !*is_injected
+                    && let Some(launcher) = self.launcher.lock().upgrade()
+                {
+                    launcher.on_global_key_event(*vk, *pressed);
                 }
                 let key = normalize_trigger_key(name);
                 if *pressed {
@@ -1131,7 +1166,9 @@ impl ExecutorManager {
                         Some(Arc::clone(&mgr.console)),
                     )))
                 };
-                let opts = ExecOptions::from_config(&mgr.config);
+                let mut opts = ExecOptions::from_config(&mgr.config);
+                opts.cryo = Some(mgr.cryo.signal());
+                opts.launcher = mgr.launcher.lock().upgrade();
                 if opts.realtime_priority || mgr.config.get_bool("executor", "ENABLE_PRO_AUDIO", false) {
                     boost_thread_priority_ex(opts.realtime_priority);
                 }

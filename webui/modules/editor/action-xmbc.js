@@ -10,15 +10,17 @@
  *     鼠标键动作  -> 左/右键换成罗技鼠标标识（按下的那半边填色）+ ↓/↑；中键、侧键仍用文字名
  *     wait        -> 一块「300ms」：不再写“延迟”，只留毫秒数
  *     view        -> 一块「视角 / 0,2 · 8.441ms」
+ *     fps         -> 一块「帧率 / 131 · 插件」或「帧率 / 切回 · 双端」
+ *     outbound    -> 一块「网络 / 阻断 1100ms」或「网络 / 恢复出站」
  *     loop        -> 「循环 / ×3」…「结束循环」
  *     import      -> 「调用 / 子宏名」
  *     note        -> 「注释 / 文本」
  *
  * 代码面板用同一套标签词汇，方便对照：{LMBD}{WAITMS:300}{LMBU}…
- * 其中 {MOVE}/{REPEAT}/{IMPORT}/{NOTE} 是本项目扩展，XMBC 原生没有。
+ * 其中 {MOVE}/{FPS}/{OUTBOUND}/{REPEAT}/{IMPORT}/{NOTE} 是本项目扩展，XMBC 原生没有。
  */
 
-import { formatActionLabel, getRecoverableActionFromNoteText, parseNumber, parseLoopCount } from './action-model.js';
+import { FPS_TARGET_LABELS, formatActionLabel, getRecoverableActionFromNoteText, normalizeFpsArgs, normalizeOutboundArg, parseNumber, parseLoopCount } from './action-model.js';
 import { RECOVERABLE_NOTE_PREFIX } from '../core/constants.js';
 
 export const ACTION_VIEW_BLOCK = 'block';
@@ -105,6 +107,15 @@ export function formatActionXmbc(action, expanded = false) {
   if (cmd === 'view') {
     const vec = Array.isArray(action[1]) ? action[1] : [0, 0];
     return `{MOVE:${fmtMs(parseNumber(vec[0], 0))},${fmtMs(parseNumber(vec[1], 0))},${fmtMs(Math.max(1, parseNumber(action[2], 50)))}}`;
+  }
+
+  if (cmd === 'fps') {
+    const [setting, target] = normalizeFpsArgs(action[1], action[2]);
+    return `{FPS:${setting},${target}}`;
+  }
+
+  if (cmd === 'outbound') {
+    return `{OUTBOUND:${normalizeOutboundArg(action[1])}}`;
   }
 
   if (cmd === 'scroll') {
@@ -263,6 +274,32 @@ export function describeActionChip(action, expanded = false) {
   if (cmd === 'scroll') {
     const delta = parseNumber(action[1], 0);
     return { main: '滚轮', sub: delta >= 0 ? '上滚' : '下滚', tone: 'view', title };
+  }
+
+  if (cmd === 'fps') {
+    const [setting, target] = normalizeFpsArgs(action[1], action[2]);
+    const targetLabel = FPS_TARGET_LABELS[target] || target;
+    const sub = setting === 'restore'
+      ? `切回 · ${targetLabel}`
+      : setting === 'off'
+        ? `关闭 · ${targetLabel}`
+        : `${setting} · ${targetLabel}`;
+    return {
+      main: '帧率',
+      sub,
+      tone: 'fps',
+      title,
+    };
+  }
+
+  if (cmd === 'outbound') {
+    const setting = normalizeOutboundArg(action[1]);
+    return {
+      main: '网络',
+      sub: setting === 'restore' ? '恢复出站' : `阻断 ${setting}ms`,
+      tone: 'outbound',
+      title,
+    };
   }
 
   if (cmd === 'loop') {
