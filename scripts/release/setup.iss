@@ -29,11 +29,14 @@ WizardStyle=modern
 Source: "..\..\dist\{#WebView2Installer}"; Flags: dontcopy noencryption
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[Dirs]
+Name: "{app}\Plugins"
+
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "Launch SuperFaye Launcher"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Description: "Launch SuperFaye Launcher"; WorkingDir: "{app}"; Flags: shellexec nowait postinstall skipifsilent
 
 [Code]
 const

@@ -87,10 +87,10 @@ export const BLOCK_CATALOG = [
     items: [
       {
         type: 'fps',
-        label: '插件切帧',
+        label: '芙芙插件切帧',
         icon: 'gauge',
         tone: 'fps',
-        hint: '开启插件解帧并设置 TargetFps（如 131）',
+        hint: '设置芙芙调帧插件的目标帧率（如 131 FPS）',
         make: () => [['fps', 131, 'plugin']],
       },
       {

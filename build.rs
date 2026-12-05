@@ -34,6 +34,8 @@ fn main() {
         res.set("FileDescription", "SuperFaye Launcher");
         res.set("ProductName", "SuperFaye Launcher");
         let manifest_version = format!("{}.0", env!("CARGO_PKG_VERSION"));
+        let release_build = std::env::var("PROFILE").as_deref() == Ok("release");
+        let execution_level = if release_build { "requireAdministrator" } else { "asInvoker" };
         let gnu = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu");
         let source_png = Path::new("webui/assets/icon-source.png");
         let fallback_ico = Path::new("webui/assets/icon.ico");
@@ -81,7 +83,7 @@ fn main() {
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
-        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+        <requestedExecutionLevel level="__EXECUTION_LEVEL__" uiAccess="false"/>
       </requestedPrivileges>
     </security>
   </trustInfo>
@@ -94,7 +96,9 @@ fn main() {
     </application>
   </compatibility>
 </assembly>"#
-                .replace("1.0.0.0", &manifest_version).as_str(),
+                .replace("1.0.0.0", &manifest_version)
+                .replace("__EXECUTION_LEVEL__", execution_level)
+                .as_str(),
         );
 
         let result = if gnu {
@@ -104,6 +108,7 @@ fn main() {
             res.compile()
         };
         if let Err(err) = result {
+            assert!(!release_build, "Cannot build a release without its Windows resources: {err}");
             println!("cargo:warning=winres resource compilation failed: {err}");
         }
     }

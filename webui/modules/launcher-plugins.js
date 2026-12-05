@@ -2030,6 +2030,9 @@ export function bindLauncherPluginActions(patchConfig, refreshOverview = null) {
   refreshOverviewCallback = refreshOverview;
   bindLauncherPluginTools();
   q('#btnScanPlugins').addEventListener('click', () => refreshLauncherPlugins());
+  q('#btnOpenBuiltinPluginsDir').addEventListener('click', () => {
+    apiCall('launcher_open_builtin_plugins_dir').catch(error => showToast(error.message));
+  });
   q('#launcherPluginSelect').addEventListener('change', () => {
     const target = q('#launcherPluginSelect').value;
     if (target === FAVORITES_TARGET_ID) rememberVisited(renderedPluginId);

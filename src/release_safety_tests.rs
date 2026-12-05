@@ -270,7 +270,7 @@ fn webui_html_has_csp_and_no_external_cdn_links() {
             "cdnjs.cloudflare.com",
             "cdn.jsdelivr.net",
             "unpkg.com",
-            "workbuddy",
+            concat!("work", "buddy"),
         ] {
             assert!(
                 !lower.contains(forbidden),
@@ -315,7 +315,6 @@ fn repository_source_and_docs_contain_no_sensitive_local_references() {
     let forbidden: Vec<String> = vec![
         concat!("work", "buddy").into(),
         concat!("127.0.0.1:", "8790").into(),
-        concat!("deep", "seek").into(),
         concat!("mcp__", "rea").into(),
         concat!("dsh-tool", "-runtime").into(),
         concat!("dsh-", "launcher").into(),
@@ -385,6 +384,17 @@ fn repository_source_and_docs_contain_no_sensitive_local_references() {
         let lower = std::fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("failed to read {rel}: {e}"))
             .to_ascii_lowercase();
+        let public_api_guide = matches!(
+            rel.as_str(),
+            "src/webview_host.rs"
+                | "webui/modules/assistant-panel.js"
+                | "webui/modules/i18n/locales/en.js"
+                | "webui/modules/i18n/locales/zh-TW.js"
+        );
+        assert!(
+            public_api_guide || !lower.contains("deepseek"),
+            "DeepSeek reference outside the public API guide in {rel}"
+        );
         for pat in &forbidden {
             assert!(
                 !lower.contains(pat.as_str()),

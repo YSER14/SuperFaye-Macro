@@ -286,6 +286,18 @@
             </section>
           </div>
 
+          <section class="card plugins-folder-guide" aria-labelledby="pluginsFolderGuideTitle">
+            <div class="plugins-folder-guide-header">
+              <h3 id="pluginsFolderGuideTitle">添加内置插件配置</h3>
+              <button id="btnOpenBuiltinPluginsDir" class="mini-btn" type="button">打开内置目录</button>
+            </div>
+            <ol>
+              <li>首次启动时，软件会在程序所在目录创建空的 Plugins 文件夹。</li>
+              <li>解压插件包，在 Plugins 里为每个插件建一个子文件夹，再把对应的 config.ini 放进去。 <code>Plugins/示例插件/config.ini</code></li>
+              <li>如果正在使用外部目录，先在「目录与预设」里点「恢复内置」。再点「刷新」，从「配置目标」选中刚添加的配置。</li>
+            </ol>
+          </section>
+
           <div id="pluginsToolsDrawer" class="card plugins-tools-drawer" hidden>
             <div class="plugins-tools-grid">
               <div class="plugins-tool-block">
@@ -588,7 +600,7 @@
               <button id="btnCreateMacro" class="mini-btn" type="button">新建</button>
               <button id="btnImportFolder" class="mini-btn" type="button">导入目录</button>
               <button id="btnImportMacroText" class="mini-btn" type="button" title="粘贴 XMBC / 雷蛇 / 罗技宏或 JSON 宏行生成文件">粘文本</button>
-              <button id="btnDeleteMacro" class="mini-btn danger" type="button">删除</button>
+              <button id="btnDeleteMacro" class="mini-btn danger" type="button" disabled>删除宏文件</button>
             </div>
 
             <ul id="macroList" class="list macro-folder-list"></ul>
@@ -650,9 +662,13 @@
                   <div class="field-item">
                     <label for="bindTrigger">触发键</label>
                     <div class="input-with-btn">
-                      <input id="bindTrigger" type="text" placeholder="如 v / mouse_x2" />
-                      <button id="btnCaptureKey" class="mini-btn" type="button" title="点击后 8 秒内按下按键或鼠标侧键采集">采集</button>
+                      <input id="bindTrigger" type="text" placeholder="如 v / mouse_x2" autocomplete="off" spellcheck="false" />
+                      <button id="btnCaptureKey" class="mini-btn" type="button" title="采集键盘按键、鼠标键或滚轮">采集</button>
                     </div>
+                    <select id="bindTriggerPicker" aria-label="从列表选择触发键" disabled>
+                      <option value="">从列表选择触发键</option>
+                    </select>
+                    <p id="bindCaptureStatus" class="field-hint" role="status"></p>
                   </div>
 
                   <div class="field-item">
@@ -756,6 +772,7 @@
             <input id="editorMacroFullPath" class="macro-path-bar-input" type="text" readonly placeholder="未选择宏文件 · 请在左侧「宏文件」或「绑定与方案」中选择" aria-label="当前编辑宏文件的完整路径" />
             <button id="btnCopyEditorMacroPath" class="mini-btn" type="button" disabled title="复制当前宏文件完整路径">复制路径</button>
             <button id="btnRevealEditorMacroFile" class="mini-btn" type="button" disabled title="在资源管理器中定位该文件">打开位置</button>
+            <button id="btnEditorDeleteMacro" class="mini-btn danger" type="button" disabled>删除宏文件</button>
           </div>
 
           <!-- 三栏工作室主体 -->

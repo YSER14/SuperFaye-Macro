@@ -39,6 +39,7 @@ const PERMISSIONS = {
 };
 const keyOf = (snapshot) => JSON.stringify(snapshot);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
 const tokenEncoder = new TextEncoder();
 const tokenCount = new Intl.NumberFormat('zh-CN');
 const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
@@ -94,8 +95,8 @@ export function mountAssistant(button, editor) {
     <section class="ai-connection ai-popover" id="ai-connection" data-ai="settings" aria-label="模型连接" hidden>
       <form data-ai="config-form">
         <label>接口地址 <input data-ai="endpoint" type="url" required maxlength="512" placeholder="https://api.openai.com/v1"></label>
-        <label>API 密钥 <input data-ai="key" type="password" maxlength="4096" autocomplete="off" placeholder="由连接提供"></label>
-        <p class="ai-muted" data-ai="key-status"></p>
+        <label>API 密钥 <input data-ai="key" type="password" maxlength="4096" autocomplete="off" placeholder="粘贴服务商生成的 API Key" aria-describedby="ai-key-status"></label>
+        <p class="ai-muted" id="ai-key-status" data-ai="key-status"></p>
         <label class="ai-checkbox"><input type="checkbox" data-ai="clear-key">清除本次输入的密钥</label>
         <div class="ai-draft-actions">
           <button type="button" data-ai="refresh-models">刷新当前列表</button>
@@ -104,6 +105,44 @@ export function mountAssistant(button, editor) {
         <span data-ai="config-status" role="status"></span>
         <p class="ai-muted">对话保存在本机。近期消息和模型读取的内容会发送给当前模型。</p>
       </form>
+      <details class="ai-connection-guide" data-ai="connection-guide">
+        <summary>API 配置教程（以 DeepSeek 为例）</summary>
+        <ol>
+          <li>
+            <strong>创建 DeepSeek API 密钥</strong>
+            <p>登录 DeepSeek API 开放平台，进入「API keys」，点击「创建 API key」。取个便于识别的名字，复制生成的完整密钥，避免在对话或截图里分享。</p>
+            <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer">前往 DeepSeek API keys</a>
+          </li>
+          <li>
+            <strong>填入地址和密钥</strong>
+            <p>把下面的 Base URL 填入「接口地址」，把刚复制的密钥粘贴到「API 密钥」。只粘贴密钥本身，地址可以用按钮填入。</p>
+            <div class="ai-guide-example">
+              <code>${DEEPSEEK_BASE_URL}</code>
+              <button type="button" data-ai="fill-deepseek">填入示例地址</button>
+            </div>
+          </li>
+          <li>
+            <strong>保存连接并试发一条消息</strong>
+            <p>点击「保存连接」读取模型列表。在助手输入框旁选择 deepseek-flash（可能显示为 DeepSeek-V4.1-Flash），发送「只回复连接成功」。收到回复就可以开始使用。</p>
+            <p>模型按用量计费。需要时在平台「充值」页补足余额。软件退出后需重新粘贴界面输入的密钥。</p>
+          </li>
+        </ol>
+        <details class="ai-guide-troubleshooting">
+          <summary>连接不上怎么办？</summary>
+          <ul>
+            <li><code>401</code> <span>认证失败。确认复制了完整密钥，且密钥来自 DeepSeek 开放平台。</span></li>
+            <li><code>402</code> <span>余额不足。到 DeepSeek 开放平台检查 API 余额。</span></li>
+            <li><code>404</code> <span>地址或模型有误。先用示例地址保存，再从模型下拉框选择。</span></li>
+            <li><code>429</code> <span>请求太频繁。稍等片刻再试。</span></li>
+            <li>连接超时。检查能否访问平台，并检查网络或代理设置。</li>
+          </ul>
+          <div class="ai-guide-links">
+            <a href="https://platform.deepseek.com/top_up" target="_blank" rel="noopener noreferrer">查看充值页面</a>
+            <a href="https://api-docs.deepseek.com/zh-cn/quick_start/error_codes/" target="_blank" rel="noopener noreferrer">查看官方错误码</a>
+          </div>
+        </details>
+        <p class="ai-guide-note">使用其他服务商时，按它的文档填写 OpenAI 兼容的 Base URL 和该平台生成的 API Key。</p>
+      </details>
     </section>
     <div class="ai-body" data-ai="body">
       <div class="ai-empty" data-ai="empty">
@@ -206,6 +245,9 @@ export function mountAssistant(button, editor) {
   const body = control('body');
   const review = control('review');
   const settings = control('settings');
+  const endpointInput = control('endpoint');
+  const keyInput = control('key');
+  const connectionGuide = control('connection-guide');
   const chats = control('chats');
   const reasoning = control('reasoning');
   const reasoningToggle = control('reasoning-toggle');
@@ -245,6 +287,7 @@ export function mountAssistant(button, editor) {
   let connection = null;
   let loading = null;
   let settingsBusy = false;
+  let openedSettings = false;
   const commands = [
     ['new', '新建对话', () => loadChats('')],
     ['history', '打开历史对话', () => { showChats(true); loadChats(); }],
@@ -855,6 +898,7 @@ export function mountAssistant(button, editor) {
     modelSelect.disabled = pending || settingsBusy || !modelSelect.value;
     control('settings-toggle').disabled = pending;
     for (const setting of control('config-form').querySelectorAll('button')) setting.disabled = pending || settingsBusy;
+    control('fill-deepseek').disabled = pending || settingsBusy;
     for (const example of control('examples').querySelectorAll('button')) example.disabled = pending;
     renderReasoning();
     renderAttachments();
@@ -866,6 +910,10 @@ export function mountAssistant(button, editor) {
     settings.hidden = !open;
     control('settings-toggle').setAttribute('aria-expanded', String(open));
     if (open) {
+      if (!openedSettings) {
+        connectionGuide.open = !endpointInput.value;
+        openedSettings = true;
+      }
       showAttachMenu(false);
       showCommands(false);
       showContext(false);
@@ -956,8 +1004,8 @@ export function mountAssistant(button, editor) {
 
   function displayConnection(data) {
     connection = data;
-    control('endpoint').value = data.endpoint || '';
-    control('key').value = '';
+    endpointInput.value = data.endpoint || '';
+    keyInput.value = '';
     control('clear-key').checked = false;
     const labels = { environment: '已使用启动环境密钥', session: '已使用本次会话密钥' };
     control('key-status').textContent = labels[data.key_source] || '界面输入的密钥仅保留到软件退出。';
@@ -988,14 +1036,19 @@ export function mountAssistant(button, editor) {
     setConnectionStatus('正在读取模型列表…');
     try {
       if (saveConnection) {
-        const url = control('endpoint').value.trim();
-        const key = control('key').value;
+        const url = endpointInput.value.trim();
+        const key = keyInput.value;
         const clear = control('clear-key').checked;
         const { data } = await apiCall('assistant_models', url, key, clear);
         const result = await apiCall('assistant_configure', url, data.model, key, clear);
         displayConnection(result.data);
       } else {
         displayConnection((await apiCall('assistant_settings')).data);
+        if (!connection.endpoint) {
+          setConnectionStatus('');
+          showSettings(true);
+          return;
+        }
       }
       const { data } = await apiCall('assistant_models');
       displayCatalog(data);
@@ -1144,6 +1197,16 @@ export function mountAssistant(button, editor) {
     }
   });
   control('refresh-models').addEventListener('click', () => loadConnection());
+  control('fill-deepseek').addEventListener('click', () => {
+    const previousEndpoint = endpointInput.value.trim().toLowerCase();
+    if (previousEndpoint && previousEndpoint !== DEEPSEEK_BASE_URL && !previousEndpoint.startsWith(`${DEEPSEEK_BASE_URL}/`)) {
+      keyInput.value = '';
+    }
+    endpointInput.value = DEEPSEEK_BASE_URL;
+    control('clear-key').checked = false;
+    setConnectionStatus('');
+    keyInput.focus();
+  });
   control('config-form').addEventListener('submit', (event) => {
     event.preventDefault();
     loadConnection(true);

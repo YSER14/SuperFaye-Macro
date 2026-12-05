@@ -1,12 +1,14 @@
 [CmdletBinding()]
 param(
     [string]$InnoCompiler,
+    [string]$OutputDirectory,
     [switch]$UseExistingBuild
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$dist = Join-Path $repo 'dist'
+$cache = Join-Path $repo 'dist'
+$dist = if ($OutputDirectory) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory) } else { $cache }
 $version = (Select-String -Path (Join-Path $repo 'Cargo.toml') -Pattern '^version = "(\d+\.\d+\.\d+)"' |
     Select-Object -First 1).Matches.Groups[1].Value
 $tag = "v$($version -replace '\.0$', '')"
@@ -42,7 +44,7 @@ if (-not $UseExistingBuild) {
 
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 $payload = Join-Path $dist ('payload-' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $payload | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $payload 'Plugins') -Force | Out-Null
 $exe = Join-Path $repo 'superfaye-launcher.exe'
 if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -notin @($version, "$version.0")) {
     throw "The application file does not report version $version."
@@ -61,8 +63,9 @@ foreach ($file in $resources) {
     Copy-Item -LiteralPath (Join-Path $repo $file) -Destination $target
 }
 
-$bootstrapper = Join-Path $dist 'MicrosoftEdgeWebview2Setup.exe'
+$bootstrapper = Join-Path $cache 'MicrosoftEdgeWebview2Setup.exe'
 if (-not (Test-Path -LiteralPath $bootstrapper -PathType Leaf)) {
+    New-Item -ItemType Directory -Path $cache -Force | Out-Null
     Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrapper
 }
 $signature = Get-AuthenticodeSignature -LiteralPath $bootstrapper
@@ -72,7 +75,15 @@ if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notm
 
 $zip = Join-Path $dist 'SuperFaye-Macro-win64.zip'
 Compress-Archive -Path (Join-Path $payload '*') -DestinationPath $zip -Force
-& $InnoCompiler "/DAppVersion=$version" "/DReleaseTag=$tag" "/DPayloadDir=$payload" /Qp (Join-Path $PSScriptRoot 'setup.iss')
+$archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Update)
+try {
+    if (-not $archive.GetEntry('Plugins/')) {
+        [void]$archive.CreateEntry('Plugins/')
+    }
+} finally {
+    $archive.Dispose()
+}
+& $InnoCompiler "/DAppVersion=$version" "/DReleaseTag=$tag" "/DPayloadDir=$payload" "/O$dist" /Qp (Join-Path $PSScriptRoot 'setup.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
 $setup = Join-Path $dist "SuperFaye-Macro-$tag-win64-Setup.exe"
 $checksums = Join-Path $dist 'SHA256SUMS.txt'

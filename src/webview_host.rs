@@ -14,10 +14,10 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
-use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+use windows::Win32::UI::Shell::{SetCurrentProcessExplicitAppUserModelID, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_LOADFROMFILE, LoadImageW, MB_ICONERROR,
-    MB_OK, MessageBoxW, SM_CXICON, SM_CXSMICON, SendMessageW, WM_SETICON,
+    MB_OK, MessageBoxW, SM_CXICON, SM_CXSMICON, SW_SHOWNORMAL, SendMessageW, WM_SETICON,
 };
 use windows::core::{HSTRING, w};
 use wry::{WebContext, WebViewBuilder};
@@ -703,6 +703,8 @@ pub fn run_desktop_app(state: Arc<AppState>) -> Result<(), String> {
         .handle()
         .clone();
 
+    let console = Arc::clone(&state.console);
+
     let webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_url("http://superfaye.localhost/index.html")
         .with_devtools(devtools_enabled())
@@ -721,6 +723,22 @@ pub fn run_desktop_app(state: Arc<AppState>) -> Result<(), String> {
             rpc_rt.clone(),
         ))
         .with_navigation_handler(|uri| navigation_allowed(&uri))
+        .with_new_window_req_handler(move |uri, _| {
+            if matches!(
+                uri.as_str(),
+                "https://platform.deepseek.com/api_keys"
+                    | "https://platform.deepseek.com/top_up"
+                    | "https://api-docs.deepseek.com/zh-cn/quick_start/error_codes/"
+            ) {
+                let result = unsafe {
+                    ShellExecuteW(None, w!("open"), &HSTRING::from(uri), None, None, SW_SHOWNORMAL)
+                };
+                if result.0 as isize <= 32 {
+                    console.warn("[AI] 无法在默认浏览器打开 DeepSeek 配置教程链接".to_string());
+                }
+            }
+            wry::NewWindowResponse::Deny
+        })
         .build(&window)
         .map_err(|e| {
             format!(

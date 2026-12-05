@@ -6,7 +6,7 @@ export function parseNumber(text, fallback = 0) {
 }
 
 export const FPS_TARGET_LABELS = {
-  plugin: '插件',
+  plugin: '芙芙插件',
   logic: '逻辑',
   both: '双端',
 };
@@ -34,7 +34,7 @@ export function parseFpsTargetInput(raw, fallback = 'plugin') {
   const trimmed = String(raw).trim();
   if (!trimmed) return fallback;
   const lower = trimmed.toLowerCase();
-  if (['plugin', 'unlock', 'unlocker', '插件'].includes(lower)) return 'plugin';
+  if (['plugin', 'unlock', 'unlocker', 'fufu', '插件', '芙芙插件'].includes(lower)) return 'plugin';
   if (['logic', 'logicframe', 'logic_frame', 'logicalfps', '逻辑'].includes(lower)) return 'logic';
   if (['both', 'all', 'plugin+logic', '全部', '双端'].includes(lower)) return 'both';
   return null;

@@ -333,6 +333,12 @@ impl AppState {
                 self.executor.invalidate_cache(trigger);
                 self.report_binding_warning(res)
             }
+            "binding_trigger_catalog" => self.executor.binding_trigger_catalog(),
+            "capture_binding_from_webview" => self.executor.capture_binding_from_webview(
+                arg_str(&args, 0, ""),
+                args.get(1).and_then(Value::as_u64).and_then(|n| u16::try_from(n).ok()).unwrap_or(u16::MAX),
+                args.get(2).and_then(Value::as_u64).and_then(|n| u16::try_from(n).ok()).unwrap_or(0),
+            ),
             "capture_next_binding" => {
                 let timeout = arg_f64(&args, 0, 8.0);
                 self.executor.capture_next_binding(timeout)
@@ -686,6 +692,7 @@ impl AppState {
             "launcher_pick_game_dir" => launcher_api::pick_game_dir(self),
             "launcher_pick_plugins_dir" => launcher_api::pick_plugins_dir(self),
             "launcher_reset_plugins_dir" => launcher_api::reset_plugins_dir(self),
+            "launcher_open_builtin_plugins_dir" => launcher_api::open_builtin_plugins_dir(self),
 
             _ => {
                 self.console

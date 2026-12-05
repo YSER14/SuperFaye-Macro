@@ -79,6 +79,7 @@ impl AppPaths {
         ] {
             std::fs::create_dir_all(dir)?;
         }
+        self.ensure_default_plugins_dir()?;
         Ok(())
     }
 
@@ -95,6 +96,12 @@ impl AppPaths {
     /// Default built-in plugin directory under `project_root/Plugins`.
     pub fn default_plugins_dir(&self) -> PathBuf {
         self.project_root.join("Plugins")
+    }
+
+    pub fn ensure_default_plugins_dir(&self) -> std::io::Result<PathBuf> {
+        let path = self.default_plugins_dir();
+        std::fs::create_dir_all(&path)?;
+        Ok(path)
     }
 
     /// Storage directory for plugin configuration presets.
@@ -400,6 +407,22 @@ fn find_project_root() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_creates_an_empty_builtin_plugins_directory() {
+        let workspace = tempfile::tempdir().unwrap();
+        let paths = AppPaths::from_root(workspace.path().to_path_buf());
+        let plugins = paths.default_plugins_dir();
+        assert!(!plugins.exists());
+
+        paths.ensure_dirs().unwrap();
+        assert!(std::fs::read_dir(&plugins).unwrap().next().is_none());
+
+        let config = plugins.join("config.ini");
+        std::fs::write(&config, "[General]\nName = Example\n").unwrap();
+        paths.ensure_dirs().unwrap();
+        assert_eq!(std::fs::read_to_string(config).unwrap(), "[General]\nName = Example\n");
+    }
 
     #[test]
     fn reject_parent_escape() {

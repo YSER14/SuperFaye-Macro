@@ -91,13 +91,8 @@ if "%HAS_WEBVIEW2%"=="0" (
     )
 )
 
-rem Stage executable, WebView2Loader & shortcut icon into ASCII temp/appdata paths for Windows compatibility.
-set "MACRO_BIN_DIR=%TEMP%\SuperFayeLauncher-Rust"
-if not exist "%MACRO_BIN_DIR%" mkdir "%MACRO_BIN_DIR%" >nul 2>&1
-
-rem Force-copy so a newer leftover in TEMP cannot shadow the project exe.
-copy /Y "%~dp0superfaye-launcher.exe" "%MACRO_BIN_DIR%\superfaye-launcher.exe" >nul || exit /b 1
-if exist "%~dp0WebView2Loader.dll" copy /Y "%~dp0WebView2Loader.dll" "%MACRO_BIN_DIR%\WebView2Loader.dll" >nul
+rem Launch the original executable beside its WebView2 loader instead of staging an elevated program in TEMP.
+set "MACRO_EXE=%~dp0superfaye-launcher.exe"
 if defined LOCALAPPDATA if exist "%~dp0webui\assets\icon.ico" (
     if not exist "%LOCALAPPDATA%\SuperFaye-Launcher" mkdir "%LOCALAPPDATA%\SuperFaye-Launcher" >nul 2>&1
     fc /b "%~dp0webui\assets\icon.ico" "%LOCALAPPDATA%\SuperFaye-Launcher\icon.ico" >nul 2>&1 || copy /Y "%~dp0webui\assets\icon.ico" "%LOCALAPPDATA%\SuperFaye-Launcher\icon.ico" >nul
@@ -105,13 +100,13 @@ if defined LOCALAPPDATA if exist "%~dp0webui\assets\icon.ico" (
 
 set "MACRO_PROJECT_ROOT=%~dp0"
 if "%SMOKE_CHECK%"=="1" (
-    "%MACRO_BIN_DIR%\superfaye-launcher.exe" --smoke-health
-    exit /b %errorlevel%
+    powershell.exe -NoProfile -NonInteractive -Command "$p = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()); $run = @{ FilePath=$env:MACRO_EXE; WorkingDirectory=$env:MACRO_PROJECT_ROOT; ArgumentList='--smoke-health'; Wait=$true; PassThru=$true; ErrorAction='Stop' }; if ($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { $run.NoNewWindow=$true } else { $run.Verb='RunAs' }; $app = Start-Process @run; exit $app.ExitCode"
+    exit /b !errorlevel!
 )
 
 echo [启动] 正在打开 SuperFaye Launcher (Rust)...
-start "" /d "%~dp0" "%MACRO_BIN_DIR%\superfaye-launcher.exe" %*
-exit /b 0
+start "" /d "%~dp0" "%MACRO_EXE%" %*
+exit /b !errorlevel!
 
 :probe_toolchain
 set "HAS_TOOLCHAIN=0"

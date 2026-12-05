@@ -24,6 +24,19 @@ import { attachDragAutoScroll } from '../core/drag-autoscroll.js';
 export { renderActionList };
 export { loadMacroToEditor, renderEditorMacroBrowser, bindEditorActions };
 
+export function resetEditorActions() {
+  state.editorRows = [];
+  state.expandedLoopPathKeys = new Set();
+  state.inlineEditingPathKey = null;
+  state.selectedActionPaths = [];
+  state.multiSelectVisibleCount = 0;
+  setSelectedLine(null, 'action');
+  ensureActionFormDefaultsForType(q('#actionType').value || 'kd', true);
+  syncActiveFileIndicator();
+  resetHistory();
+  renderActionList();
+}
+
 function syncActiveFileIndicator() {
   const el = q('#editorActiveFileName');
   const pill = q('#editorActiveFilePill');
@@ -263,16 +276,7 @@ function bindEditorActions() {
     const ret = await apiCall('create_macro', folder, fileName);
     state.selectedMacro = ret.path;
     state.syncSelectedMacroDisplay?.(ret.path, ret.abs_path);
-    state.editorRows = [];
-    state.expandedLoopPathKeys = new Set();
-    state.inlineEditingPathKey = null;
-    state.selectedActionPaths = [];
-    state.multiSelectVisibleCount = 0;
-    setSelectedLine(null, 'action');
-    ensureActionFormDefaultsForType(q('#actionType').value || 'kd', true);
-    syncActiveFileIndicator();
-    resetHistory();
-    renderActionList();
+    resetEditorActions();
     const { refreshMacros } = await import('../macro-bind.js');
     await refreshMacros();
     showToast(`已创建：${ret.path}`);

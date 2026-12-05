@@ -34,12 +34,9 @@ SuperFaye Launcher 在设计上对本地文件系统隔离、WebView2 执行沙�
 - **凭据不落盘**：界面填写的 API Key 仅保留在进程内存中，`webui_ai_config.json` 中不写入明文密钥。
 - **工作区工具保护列表**：`WorkspaceTools` 禁止读取或修改 `.env*`、`.git/`、`.cargo/`、`*.key`/`*.pem`、配置文件 `webui_*.json`、运行日志 `logs/` 与对话数据库 `appdata/assistant-history.sqlite3`。
 
-## 4. 提权辅助进程最小化
+## 4. Windows 管理员启动
 
-当常规操作不需要管理员权限时，主程序始终以当前普通权限运行；仅在以下三种明确场景才按需拉起短生命周期提权子进程（`runas`）：
-
-2. `--launcher-pause-outbound`：通过 Windows Filtering Platform（WFP）临时阻断出站连接（限定 100–60,000 ms）；
-3. `--stop-elevated-game`：终止由管理员权限运行的游戏进程（校验 PID 与进程启动时间戳防误杀）。
+从 v2.1 起，发布版主程序使用 `requireAdministrator` 应用清单。打开软件时，Windows 会按本机 UAC 设置要求确认或提供管理员凭据。安装程序沿用当前用户的安装目录，调试构建可在普通权限下运行。
 
 ## 5. 发布安全回归测试集
 

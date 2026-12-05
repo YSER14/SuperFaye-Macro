@@ -189,6 +189,12 @@ impl AutomationManager {
         }
     }
 
+    pub(crate) fn has_active_run(&self) -> bool {
+        self.active.lock().as_ref().is_some_and(|run| {
+            run.thread.as_ref().is_some_and(|thread| !thread.is_finished())
+        })
+    }
+
     pub fn get_automation_status(&self) -> Value {
         let _lifecycle = self.lifecycle.lock();
         let mut guard = self.active.lock();

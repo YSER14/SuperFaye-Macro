@@ -142,13 +142,13 @@ fn parse_fps_target(value: Option<&Value>, default_target: MacroFpsTarget) -> Re
             let lower = trimmed.to_ascii_lowercase();
             match lower.as_str() {
                 "" => Ok(default_target),
-                "plugin" | "unlock" | "unlocker" => Ok(MacroFpsTarget::Plugin),
+                "plugin" | "unlock" | "unlocker" | "fufu" => Ok(MacroFpsTarget::Plugin),
                 "logic" | "logicframe" | "logic_frame" | "logicalfps" => {
                     Ok(MacroFpsTarget::Logic)
                 }
                 "both" | "all" | "plugin+logic" => Ok(MacroFpsTarget::Both),
                 _ => match trimmed {
-                    "插件" => Ok(MacroFpsTarget::Plugin),
+                    "插件" | "芙芙插件" => Ok(MacroFpsTarget::Plugin),
                     "逻辑" => Ok(MacroFpsTarget::Logic),
                     "全部" | "双端" => Ok(MacroFpsTarget::Both),
                     _ => Err(format!(
@@ -199,6 +199,9 @@ fn plan_plugin_fps_edits(
         let Ok(plugin) = plugins::read_config(root, &id, None) else {
             continue;
         };
+        if !plugin.file.eq_ignore_ascii_case("fufulauncher.unlockerisland.dll") {
+            continue;
+        }
         let unlock = find_macro_fps_field(&plugin, "fpsunlock", "bool");
         let target = find_macro_fps_field(&plugin, "targetfps", "int");
         let mut next_settings = Settings::new();
@@ -227,20 +230,10 @@ fn plan_plugin_fps_edits(
         candidates.push((plugin, next_settings, orig_settings));
     }
     if candidates.is_empty() {
-        return Err("未找到支持帧率控制的插件（需包含 TargetFps / FpsUnlock 配置项）".into());
+        return Err("当前插件目录没有芙芙调帧插件的可用配置，请在插件中心确认该插件及帧率设置".into());
     }
     if candidates.iter().any(|(plugin, _, _)| plugin.enabled) {
         candidates.retain(|(plugin, _, _)| plugin.enabled);
-    }
-    if candidates
-        .iter()
-        .any(|(plugin, _, _)| plugin.file.eq_ignore_ascii_case("fufulauncher.unlockerisland.dll"))
-    {
-        candidates.retain(|(plugin, _, _)| {
-            plugin
-                .file
-                .eq_ignore_ascii_case("fufulauncher.unlockerisland.dll")
-        });
     }
     let mut edits = Vec::new();
     let mut names = Vec::with_capacity(candidates.len());
@@ -758,13 +751,19 @@ mod tests {
         let plugins_root = dir.path().join("Plugins");
         let fufu_dir = plugins_root.join("FuFuPlugin");
         std::fs::create_dir_all(&fufu_dir).unwrap();
-        std::fs::write(fufu_dir.join("FufuLauncher.UnlockerIsland.dll"), [0; 16]).unwrap();
+        std::fs::write(fufu_dir.join("FufuLauncher.UnlockerIsland.dll.disabled"), [0; 16]).unwrap();
         let ini_path = fufu_dir.join("config.ini");
         std::fs::write(
             &ini_path,
             "[General]\r\nName = FuFuPlugin\r\nFile = FufuLauncher.UnlockerIsland.dll\r\n[FpsUnlock]\r\nType = bool\r\nValue = 0\r\n[TargetFps]\r\nType = int\r\nValue = 60\r\n",
         )
         .unwrap();
+        let other_dir = plugins_root.join("OtherFps");
+        std::fs::create_dir(&other_dir).unwrap();
+        std::fs::write(other_dir.join("OtherFps.dll"), [0; 16]).unwrap();
+        let other_ini = other_dir.join("config.ini");
+        let other_original = "[General]\nName = OtherFps\nFile = OtherFps.dll\n[FpsUnlock]\nType = bool\nValue = 0\n[TargetFps]\nType = int\nValue = 72\n";
+        std::fs::write(&other_ini, other_original).unwrap();
         let logic_path = dir.path().join("LogicFrame.ini");
         std::fs::write(&logic_path, "[LogicalFps]\nValue=60\n").unwrap();
 
@@ -825,5 +824,13 @@ mod tests {
         let text = std::fs::read_to_string(&ini_path).unwrap();
         assert!(text.contains("[FpsUnlock]\r\nType = bool\r\nValue = 0"));
         assert!(text.contains("[TargetFps]\r\nType = int\r\nValue = 60"));
+        assert_eq!(std::fs::read_to_string(&other_ini).unwrap(), other_original);
+
+        std::fs::remove_file(&ini_path).unwrap();
+        let error = service
+            .apply_macro_fps(MacroFpsTarget::Plugin, MacroFpsSetting::Fps(120), &mut snapshot)
+            .unwrap_err();
+        assert!(error.contains("芙芙调帧插件"));
+        assert_eq!(std::fs::read_to_string(other_ini).unwrap(), other_original);
     }
 }

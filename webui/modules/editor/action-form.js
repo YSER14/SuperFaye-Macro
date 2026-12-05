@@ -141,7 +141,7 @@ export function buildActionFromInputs(options = {}) {
     }
     const target = parseFpsTargetInput(arg2, setting === 'restore' ? 'both' : 'plugin');
     if (target == null) {
-      throw new Error('作用对象仅支持 plugin（插件）、logic（逻辑）或 both（双端）');
+      throw new Error('作用对象仅支持 plugin（芙芙插件）、logic（逻辑）或 both（双端）');
     }
     if (target === 'logic' && setting === 'off') {
       throw new Error('逻辑帧率 (logic) 不支持关闭开关，请填写帧率、restore，或将对象改为 plugin');

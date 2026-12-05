@@ -186,7 +186,21 @@ pub fn pick_plugins_dir(state: &AppState) -> Value {
 }
 
 pub fn reset_plugins_dir(state: &AppState) -> Value {
+    if let Err(err) = state.paths.ensure_default_plugins_dir() {
+        return err_msg(format!("无法创建内置插件目录：{err}"));
+    }
     update_config(state, &json!({ "plugins_dir": "" }))
+}
+
+pub fn open_builtin_plugins_dir(state: &AppState) -> Value {
+    let path = match state.paths.ensure_default_plugins_dir() {
+        Ok(path) => path,
+        Err(err) => return err_msg(format!("无法创建内置插件目录：{err}")),
+    };
+    match std::process::Command::new("explorer.exe").arg(path).spawn() {
+        Ok(_) => ok_fields([]),
+        Err(err) => err_msg(format!("无法打开内置插件目录：{err}")),
+    }
 }
 
 fn pick_folder_sta(title: &str, initial_dir: &str) -> Value {

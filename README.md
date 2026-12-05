@@ -174,9 +174,9 @@ flowchart LR
 
 ### 方式一：下载 Windows x64 安装程序
 
-从 [最新 Release](https://github.com/YSER14/SuperFaye-Macro/releases/latest) 下载并双击 **SuperFaye-Macro-v2.0-win64-Setup.exe**。安装程序已包含编译后的主程序与界面资源。系统缺少 WebView2 时，安装程序会联网安装微软官方运行时。
+从 [最新 Release](https://github.com/YSER14/SuperFaye-Macro/releases/latest) 下载并双击 **SuperFaye-Macro-v2.1-win64-Setup.exe**。安装程序已包含编译后的主程序与界面资源。系统缺少 WebView2 时，安装程序会联网安装微软官方运行时。
 
-已有 WebView2 的电脑也可以下载 `SuperFaye-Macro-win64.zip`，解压后双击 `superfaye-launcher.exe` 运行。保持解压后的文件结构即可。
+已有 WebView2 的电脑也可以下载 `SuperFaye-Macro-win64.zip`，解压后双击 `superfaye-launcher.exe` 运行。保持解压后的文件结构即可。安装版与便携版的主程序启动时都会请求管理员权限，请在 Windows 用户帐户控制提示中确认。
 
 ### 方式二：下载源码 ZIP 或克隆仓库
 
@@ -380,7 +380,7 @@ cargo test
 
 ## 管理员窗口与可选 Interception 驱动
 
-- **权限对等**：若目标游戏或软件以管理员身份运行，需以同样权限运行本程序才能向其发送输入事件。
+- **管理员启动**：发布版主程序通过 Windows 应用清单请求管理员权限。常规 UAC 确认仍由 Windows 处理。
 - **Interception 驱动（可选）**：默认使用系统原生 `SendInput`，无需安装额外驱动。确需使用底层硬件驱动时：
   1. 请自行从 [Interception 官方发行页](https://github.com/oblitum/Interception/releases) 下载安装并重启系统；
   2. 将 `interception.dll` 放置于项目根目录下的 `Interception/library/x64/interception.dll`；

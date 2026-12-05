@@ -1,10 +1,13 @@
 import { state } from './core/state.js';
 import { q, showToast, copyTextToClipboard } from './core/dom.js';
 import { apiCall } from './core/api.js';
+import { onLanguageChange, tr } from './core/i18n.js';
 import { openPromptDialog, openConfirmDialog, openCustomDialog } from './core/dialog.js';
 import { refreshListenerButtonState, refreshSnapshot } from './dashboard.js';
 import { renderMacroTreeList } from './macro-tree.js';
 import { openImportMacroDialog } from './macro-import.js';
+
+let deletingMacro = false;
 
 const PRESS_MODE_LABELS = {
   normal: '普通（按一次跑一次）',
@@ -46,9 +49,55 @@ const TRIGGER_KEY_LABELS = {
   caps_lock: 'CapsLock',
   numlock: 'NumLock',
   num_lock: 'NumLock',
+  scroll_lock: 'ScrollLock',
+  print_screen: 'PrintScreen',
+  ctrl_l: '左 Ctrl',
+  ctrl_r: '右 Ctrl',
+  alt_l: '左 Alt',
+  alt_r: '右 Alt',
+  shift_l: '左 Shift',
+  shift_r: '右 Shift',
+  cmd: '左 Win',
+  cmd_r: '右 Win',
+  numpad_enter: '小键盘 Enter',
+  num_add: '小键盘 +',
+  num_subtract: '小键盘 -',
+  num_multiply: '小键盘 *',
+  num_divide: '小键盘 /',
+  num_decimal: '小键盘 .',
+  num_separator: '小键盘分隔键',
+  volume_mute: '静音',
+  volume_down: '减小音量',
+  volume_up: '增大音量',
+  media_previous: '上一曲',
+  media_next: '下一曲',
+  media_play_pause: '播放 / 暂停',
+  media_stop: '停止播放',
+  browser_back: '浏览器后退',
+  browser_forward: '浏览器前进',
+  browser_refresh: '浏览器刷新',
+  browser_stop: '停止加载网页',
+  browser_search: '浏览器搜索',
+  browser_favorites: '浏览器收藏',
+  browser_home: '浏览器首页',
+  launch_mail: '打开邮件',
+  launch_media: '打开媒体播放器',
+  launch_app_1: '应用快捷键 1',
+  launch_app_2: '应用快捷键 2',
 };
 
 const VALID_PRESS_MODES = Object.keys(PRESS_MODE_LABELS);
+const RELEASE_PRESS_MODES = ['hold_pause', 'release_stop', 'release_pause'];
+const TRIGGER_GROUP_LABELS = {
+  mouse: '鼠标与滚轮',
+  alphanumeric: '字母与数字',
+  function: '功能键',
+  numpad: '数字小键盘',
+  navigation: '导航与常用键',
+  modifiers: '修饰键',
+  punctuation: '标点与符号',
+  media: '多媒体与浏览器键',
+};
 
 const MODE_HINTS = {
   normal: '按一次跑一遍就结束；抬起不做任何事。最常用。',
@@ -64,7 +113,13 @@ function syncBindModeHint() {
   const hint = q('#bindModeHint');
   if (!hint) return;
   const select = q('#bindMode');
-  hint.textContent = MODE_HINTS[select ? select.value : 'normal'] || '';
+  hint.textContent = isWheelTrigger(q('#bindTrigger')?.value)
+    ? '滚轮只产生一次触发，可使用不依赖松键的模式。'
+    : MODE_HINTS[select ? select.value : 'normal'] || '';
+}
+
+function isWheelTrigger(trigger) {
+  return ['mouse_wheel_up', 'mouse_wheel_down'].includes(String(trigger ?? '').trim().toLowerCase());
 }
 
 function formatTriggerLabel(trigger) {
@@ -76,13 +131,127 @@ function formatTriggerLabel(trigger) {
       const name = part.trim();
       if (!name) return '';
       const lower = name.toLowerCase();
-      if (TRIGGER_KEY_LABELS[lower]) return TRIGGER_KEY_LABELS[lower];
-      if (/^f([1-9]|1[0-2])$/.test(lower)) return lower.toUpperCase();
+      if (Object.hasOwn(TRIGGER_KEY_LABELS, lower)) return tr(TRIGGER_KEY_LABELS[lower]);
+      if (/^f([1-9]|1[0-9]|2[0-4])$/.test(lower)) return lower.toUpperCase();
+      if (/^num[0-9]$/.test(lower)) return tr('小键盘 {key}', { key: lower.at(-1) });
       if (name.length === 1) return name.toUpperCase();
       return name;
     })
     .filter(Boolean)
     .join(' + ');
+}
+
+function syncTriggerControls() {
+  const trigger = q('#bindTrigger')?.value.trim().toLowerCase();
+  const picker = q('#bindTriggerPicker');
+  if (picker) {
+    picker.value = trigger || '';
+    if (picker.selectedIndex === -1) picker.value = '';
+  }
+  const modeSelect = q('#bindMode');
+  if (modeSelect) {
+    const wheel = isWheelTrigger(trigger);
+    for (const option of modeSelect.options) {
+      option.disabled = wheel && RELEASE_PRESS_MODES.includes(option.value);
+    }
+    if (wheel && RELEASE_PRESS_MODES.includes(modeSelect.value)) modeSelect.value = 'normal';
+  }
+  syncBindModeHint();
+}
+
+function bindTriggerControls() {
+  const input = q('#bindTrigger');
+  const picker = q('#bindTriggerPicker');
+  const capture = q('#btnCaptureKey');
+  const status = q('#bindCaptureStatus');
+  if (!input || !picker || !capture || !status) return;
+  let keys = [];
+  let capturing = false;
+
+  function renderPicker() {
+    const placeholder = new Option(tr('从列表选择触发键'), '');
+    placeholder.disabled = true;
+    const groups = Object.entries(TRIGGER_GROUP_LABELS).map(([id, label]) => {
+      const group = document.createElement('optgroup');
+      group.label = tr(label);
+      for (const { key, reserved } of keys.filter(item => item.group === id)) {
+        const name = formatTriggerLabel(key);
+        const option = new Option(reserved ? tr('{key}（全局控制键）', { key: name }) : name, key);
+        option.disabled = reserved;
+        group.append(option);
+      }
+      return group;
+    });
+    picker.replaceChildren(placeholder, ...groups);
+    picker.disabled = capturing || !keys.length;
+    syncTriggerControls();
+  }
+
+  input.addEventListener('input', () => {
+    if (!capturing) status.textContent = '';
+    syncTriggerControls();
+  });
+  picker.addEventListener('change', () => {
+    if (picker.value) input.value = picker.value;
+    status.textContent = '';
+    syncTriggerControls();
+  });
+  async function loadPicker() {
+    try {
+      const data = await apiCall('binding_trigger_catalog');
+      keys = data.keys || [];
+      renderPicker();
+    } catch (error) {
+      if (!capturing) status.textContent = error.message;
+    }
+  }
+  void loadPicker();
+  q('.tab-btn[data-tab="macro"]')?.addEventListener('click', loadPicker);
+  onLanguageChange(renderPicker);
+
+  function captureLocal(event, device, code, location = 0) {
+    if (!capturing || !event.isTrusted) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void apiCall('capture_binding_from_webview', device, code, location).catch(() => {});
+  }
+
+  document.addEventListener('keydown', event => {
+    if (!event.repeat && event.keyCode) captureLocal(event, 'keyboard', event.keyCode, event.location);
+  }, true);
+  document.addEventListener('pointerdown', event => {
+    // Win32 and PointerEvent number the middle and right buttons differently.
+    const code = [0, 2, 1, 3, 4][event.button];
+    if (event.pointerType === 'mouse' && code !== undefined) captureLocal(event, 'mouse', code);
+  }, true);
+  document.addEventListener('wheel', event => {
+    if (event.deltaY) captureLocal(event, 'mouse', event.deltaY < 0 ? 5 : 6);
+  }, { capture: true, passive: false });
+
+  capture.addEventListener('click', async () => {
+    if (capturing) return;
+    capturing = true;
+    capture.disabled = input.readOnly = picker.disabled = true;
+    capture.textContent = '采集中…';
+    status.textContent = '请在 8 秒内按下键盘或鼠标键，也可以滚动滚轮。按 Esc 取消。';
+    try {
+      const result = await apiCall('capture_next_binding', 8);
+      if (result.key) {
+        input.value = result.key;
+        status.textContent = tr('已采集 {key}', { key: formatTriggerLabel(result.key) });
+      } else {
+        status.textContent = result.timed_out ? '采集超时，未捕获输入' : '已取消采集';
+      }
+      syncTriggerControls();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      capturing = false;
+      capture.disabled = input.readOnly = false;
+      picker.disabled = !keys.length;
+      capture.textContent = '采集';
+    }
+  });
 }
 
 function parseNumber(text, fallback = 0) {
@@ -201,6 +370,9 @@ export function syncSelectedMacroDisplay(relPath, preferredAbs = '') {
 
   const revealBtn = q('#btnRevealMacroFile');
   if (revealBtn) revealBtn.disabled = !cleanRel;
+  for (const deleteBtn of document.querySelectorAll('#btnDeleteMacro, #btnEditorDeleteMacro')) {
+    deleteBtn.disabled = !cleanRel || deletingMacro;
+  }
 
   const editorRelBadge = q('#editorMacroRelBadge');
   if (editorRelBadge) {
@@ -255,6 +427,7 @@ export function renderMacroList() {
 
 export async function refreshMacros() {
   const keyword = q('#macroFilter')?.value.trim() || '';
+  let loaded = false;
   try {
     const data = await apiCall('list_macro_tree', keyword);
     state.macros = data.items || [];
@@ -264,6 +437,7 @@ export async function refreshMacros() {
     for (const item of state.macros) {
       rememberMacroAbsPath(item.path, item.abs_path);
     }
+    loaded = true;
   } catch (err) {
     state.macros = [];
     state.macroTree = { name: '宏', path: '宏', folders: [], files: [] };
@@ -278,7 +452,7 @@ export async function refreshMacros() {
   const countBadge = q('#macroCountBadge');
   if (countBadge) countBadge.textContent = String(state.macros.length);
 
-  if (state.selectedMacro && !state.macros.some((m) => m.path === state.selectedMacro)) {
+  if (loaded && !keyword && state.selectedMacro && !state.macros.some((m) => m.path === state.selectedMacro)) {
     state.selectedMacro = null;
     syncSelectedMacroDisplay('');
   } else {
@@ -460,6 +634,44 @@ async function refreshSchemeTabsQuietly() {
   }
 }
 
+async function deleteSelectedMacro() {
+  const path = state.selectedMacro;
+  const saveButton = q('#btnSaveEditor');
+  if (!path || deletingMacro) return;
+  if (saveButton?.disabled) return showToast('请等待当前宏保存完成');
+
+  deletingMacro = true;
+  if (saveButton) saveButton.disabled = true;
+  syncSelectedMacroDisplay(path);
+  try {
+    const confirmed = await openConfirmDialog({
+      title: '删除宏文件',
+      description: `确认永久删除「${path}」？删除后不可恢复。`,
+      confirmText: '立即删除',
+      danger: true,
+    });
+    if (!confirmed) return;
+
+    const { resetEditorActions } = await import('./editor/index.js');
+    const result = await apiCall('delete_macro', path);
+    if (state.selectedMacro === path) {
+      state.selectedMacro = null;
+      syncSelectedMacroDisplay('');
+      resetEditorActions();
+    }
+    const simplifyInput = q('#simplifyInput');
+    if (simplifyInput?.value === path) simplifyInput.value = '';
+    showToast(result.warning || '已删除宏文件');
+    await Promise.all([refreshMacros(), refreshBindings(), refreshSchemeTabsQuietly()]);
+  } catch (error) {
+    showToast(error.message);
+  } finally {
+    deletingMacro = false;
+    if (saveButton) saveButton.disabled = false;
+    syncSelectedMacroDisplay(state.selectedMacro || '');
+  }
+}
+
 export function clearBindingSelection() {
   state.selectedBindingTrigger = null;
   updateBindingSelection();
@@ -482,6 +694,7 @@ function applyBindingToForm(row) {
     const mode = String(row.running_press_mode || 'normal');
     modeSelect.value = VALID_PRESS_MODES.includes(mode) ? mode : 'normal';
   }
+  syncTriggerControls();
 
   state.selectedBindingTrigger = row.trigger || null;
   syncBindModeHint();
@@ -535,6 +748,7 @@ function createBindingRow(initialRow) {
     const opt = document.createElement('option');
     opt.value = value;
     opt.textContent = label;
+    opt.disabled = isWheelTrigger(trigger) && RELEASE_PRESS_MODES.includes(value);
     modeSelect.appendChild(opt);
   }
   modeSelect.addEventListener('click', (e) => e.stopPropagation());
@@ -704,6 +918,7 @@ async function runBindingOnce(trigger) {
 
 export function bindMacroActions() {
   state.syncSelectedMacroDisplay = syncSelectedMacroDisplay;
+  bindTriggerControls();
 
   q('#btnOpenMacrosDir')?.addEventListener('click', () => {
     revealMacroInExplorer('');
@@ -802,39 +1017,10 @@ export function bindMacroActions() {
     });
   });
 
-  q('#btnDeleteMacro')?.addEventListener('click', async () => {
-    if (!state.selectedMacro) return showToast('请先选择一个宏文件');
-    const ok = await openConfirmDialog({
-      title: '删除宏文件',
-      description: `确认永久删除「${state.selectedMacro}」？删除后不可恢复。`,
-      confirmText: '立即删除',
-      danger: true,
-    });
-    if (!ok) return;
-
-    await apiCall('delete_macro', state.selectedMacro);
-    showToast('已删除宏文件');
-    state.selectedMacro = null;
-    syncSelectedMacroDisplay('');
-    state.editorRows = [];
-    if (state.renderActionList) state.renderActionList();
-    await refreshMacros();
-    await refreshBindings();
-    refreshSchemeTabsQuietly();
-  });
+  q('#btnDeleteMacro')?.addEventListener('click', deleteSelectedMacro);
+  q('#btnEditorDeleteMacro')?.addEventListener('click', deleteSelectedMacro);
 
   syncSelectedMacroDisplay(state.selectedMacro || '');
-
-  q('#btnCaptureKey')?.addEventListener('click', async () => {
-    showToast('请在 8 秒内按下键盘或鼠标侧键');
-    const res = await apiCall('capture_next_binding', 8);
-    if (res.canceled) {
-      showToast('采集超时，未捕获输入');
-      return;
-    }
-    q('#bindTrigger').value = res.key || '';
-    showToast(`已捕获：${res.key}`);
-  });
 
   q('#btnBindMacro')?.addEventListener('click', async () => {
     const macroPath = state.selectedMacro || q('#selectedMacroPath').value.trim();

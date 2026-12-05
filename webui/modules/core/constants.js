@@ -36,7 +36,7 @@ export const ACTION_FORM_UI = {
   mu: { arg1Label: '鼠标键', arg2Label: '延迟（ms）', arg1Placeholder: 'left（左键）、right（右键）、middle（中键）', arg2Placeholder: '50', showArg2: true },
   wait: { arg1Label: '等待（ms）', arg2Label: '', arg1Placeholder: '如 50', arg2Placeholder: '', showArg2: false },
   view: { arg1Label: '位移（dx,dy）', arg2Label: '时长（ms）', arg1Placeholder: '如 120,-35', arg2Placeholder: '50', showArg2: true },
-  fps: { arg1Label: '目标帧率 / 开关', arg2Label: '作用对象', arg1Placeholder: '131、220 或 restore(切回)', arg2Placeholder: 'plugin(插件)、logic(逻辑)、both(双端)', showArg2: true },
+  fps: { arg1Label: '目标帧率 / 开关', arg2Label: '作用对象', arg1Placeholder: '131、220 或 restore(切回)', arg2Placeholder: 'plugin（芙芙插件）、logic（逻辑）、both（双端）', showArg2: true },
   outbound: { arg1Label: '阻断时长（ms）/ 恢复', arg2Label: '', arg1Placeholder: '100–60000（如 1100）或 restore(恢复)', arg2Placeholder: '', showArg2: false },
   loop: { arg1Label: '循环次数', arg2Label: '', arg1Placeholder: '0 表示跳过，默认 1', arg2Placeholder: '', showArg2: false },
   group: { arg1Label: '宏组名', arg2Label: '', arg1Placeholder: '如 开场、连段1', arg2Placeholder: '', showArg2: false },

@@ -1359,6 +1359,9 @@ hr {
   gap: 7px 9px;
 }
 
+#bindCaptureStatus { margin: 0; }
+#bindCaptureStatus:empty { display: none; }
+
 .field-span-2 {
   grid-column: 1 / -1;
 }
@@ -4031,6 +4034,24 @@ hr {
   padding: 8px 12px;
   flex-shrink: 0;
 }
+
+.plugins-folder-guide {
+  flex-shrink: 0;
+  padding: 8px 12px;
+}
+
+.plugins-folder-guide-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.plugins-folder-guide-header h3 { margin: 0; font-size: 13px; }
+.plugins-folder-guide ol { margin: 5px 0 0; padding-inline-start: 20px; font-size: 12px; line-height: 1.6; }
+.plugins-folder-guide li + li { margin-top: 2px; }
+.plugins-folder-guide code { overflow-wrap: anywhere; }
 
 .plugins-toolbar-left {
   display: flex;

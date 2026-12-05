@@ -16,6 +16,7 @@ use crate::core::paths::AppPaths;
 use crate::core::response::{err_msg, ok_fields};
 use crate::engine::hooks::{
     GlobalHookHub, HookEvent, generic_modifier_name, hotkey_matches_norm, normalize_hotkey_name,
+    vk_to_hook_key_static,
 };
 use crate::engine::input_interception::InterceptionContext;
 use crate::engine::precision::{bind_thread_reverse_core, boost_thread_priority_ex, now_ns};
@@ -122,8 +123,28 @@ struct HookSubscription {
 enum HookWork {
     Down { key: String, is_mouse: bool, epoch: u64 },
     Up { key: String },
+    Wheel { key: &'static str, epoch: u64 },
     StartPending { key: String, epoch: u64 },
 }
+
+struct BindingCapture {
+    from_ns: u64,
+    until_ns: u64,
+    result: Option<mpsc::SyncSender<CapturedBinding>>,
+}
+
+enum CapturedBinding {
+    Key(&'static str),
+    Cancel,
+    Reserved,
+}
+
+const MOUSE_TRIGGER_KEYS: [&str; 7] = [
+    "mouse_left", "mouse_right", "mouse_middle", "mouse_x1", "mouse_x2",
+    "mouse_wheel_up", "mouse_wheel_down",
+];
+
+const CONTROL_HOTKEYS: [&str; 3] = ["STOP_MACRO_KEY", "GLOBAL_PAUSE_TOGGLE_KEY", "MACRO_RELOAD_KEY"];
 
 struct PendingTrigger {
     epoch: u64,
@@ -158,6 +179,7 @@ pub struct ExecutorManager {
     hook_subscription: Mutex<Option<HookSubscription>>,
     hook_worker_tx: Mutex<Option<mpsc::Sender<HookWork>>>,
     hook_worker_thread: Mutex<Option<JoinHandle<()>>>,
+    binding_capture: Mutex<Option<BindingCapture>>,
     mock_sender: Mutex<Option<Arc<dyn InputSender>>>,
     recorder: Mutex<Weak<RecorderService>>,
     automation: Mutex<Weak<AutomationManager>>,
@@ -189,6 +211,7 @@ impl ExecutorManager {
             hook_subscription: Mutex::new(None),
             hook_worker_tx: Mutex::new(None),
             hook_worker_thread: Mutex::new(None),
+            binding_capture: Mutex::new(None),
             mock_sender: Mutex::new(None),
             recorder: Mutex::new(Weak::new()),
             automation: Mutex::new(Weak::new()),
@@ -313,6 +336,9 @@ impl ExecutorManager {
                                 }
                                 HookWork::Up { key } => {
                                     mgr.on_input_up(&key);
+                                }
+                                HookWork::Wheel { key, epoch } => {
+                                    mgr.on_wheel_trigger(key, epoch);
                                 }
                                 HookWork::StartPending { key, epoch } => {
                                     mgr.start_pending_trigger(&key, epoch);
@@ -497,6 +523,9 @@ impl ExecutorManager {
                 if *is_self_injected {
                     return;
                 }
+                if *pressed && self.suppress_binding_capture_press(name, *ts_ns) {
+                    return;
+                }
                 if !*is_injected
                     && let Some(launcher) = self.launcher.lock().upgrade()
                 {
@@ -556,7 +585,7 @@ impl ExecutorManager {
                 if *is_self_injected {
                     return;
                 }
-                if *button != "mouse_x1" && *button != "mouse_x2" {
+                if *pressed && self.suppress_binding_capture_press(button, *ts_ns) {
                     return;
                 }
                 let key = normalize_trigger_key(button);
@@ -577,7 +606,44 @@ impl ExecutorManager {
                     self.on_input_up(&key);
                 }
             }
+            HookEvent::MouseWheel { delta, is_self_injected: false, ts_ns, .. } => {
+                let Some(key) = wheel_trigger_key(*delta) else { return; };
+                if self.in_binding_capture_window(*ts_ns) {
+                    return;
+                }
+                let epoch = self.epoch_for_hook_input(*ts_ns);
+                if let Some(tx) = self.hook_worker_tx.lock().as_ref() {
+                    let _ = tx.send(HookWork::Wheel { key, epoch });
+                } else {
+                    self.on_wheel_trigger(key, epoch);
+                }
+            }
             _ => {}
+        }
+    }
+
+    fn in_binding_capture_window(&self, event_ns: u64) -> bool {
+        self.binding_capture.lock().as_ref().is_some_and(|capture| {
+            capture.from_ns <= event_ns && event_ns <= capture.until_ns
+        })
+    }
+
+    fn suppress_binding_capture_press(&self, key: &str, event_ns: u64) -> bool {
+        if !self.in_binding_capture_window(event_ns) {
+            return false;
+        }
+        // Keep repeats of the captured press suppressed until its corresponding release.
+        self.pressed_keys.lock().entry(normalize_trigger_key(key)).or_insert(PressedKey::Unbound);
+        true
+    }
+
+    fn on_wheel_trigger(self: &Arc<Self>, key: &str, epoch: u64) {
+        if let Some((bound, _, _, mode)) = self.resolve_binding_config(key) {
+            let mode = match mode.as_str() {
+                "hold_pause" | "release_pause" | "release_stop" => "normal",
+                mode => mode,
+            };
+            self.handle_trigger_press(&bound, mode, epoch);
         }
     }
 
@@ -802,47 +868,107 @@ impl ExecutorManager {
         }
     }
 
-    /// Block up to `seconds` listening for the next key press or mouse side button (`capture_next_binding`).
-    pub fn capture_next_binding(&self, timeout_s: f64) -> Value {
+    pub fn binding_trigger_catalog(&self) -> Value {
+        let controls = CONTROL_HOTKEYS.map(|name| self.config.get_str("executor", name, ""));
+        let key_option = |group: &str, key: &str| {
+            json!({"group": group, "key": key, "reserved": controls.iter().any(|control| hotkey_matches(control, key))})
+        };
+        let keys: Vec<_> = (0..=0xff)
+            .filter_map(|vk| vk_to_hook_key_static(vk, false).map(|key| key_option(trigger_key_group(vk), key)))
+            .chain(std::iter::once(key_option("numpad", "numpad_enter")))
+            .chain(MOUSE_TRIGGER_KEYS.map(|key| key_option("mouse", key)))
+            .collect();
+        ok_fields([("keys", json!(keys))])
+    }
+
+    /// Wait for one key press, mouse button, or wheel direction without activating macro bindings.
+    pub fn capture_next_binding(self: &Arc<Self>, timeout_s: f64) -> Value {
         let clamped = timeout_s.clamp(1.0, 20.0);
         let hub = GlobalHookHub::global();
-
-        let (tx, rx) = std::sync::mpsc::channel::<String>();
-        let sub_id = hub.subscribe(move |ev| match ev {
-            HookEvent::Key {
-                name,
-                pressed: true,
-                is_self_injected: false,
-                ..
-            } => {
-                let _ = tx.send(normalize_trigger_key(name));
+        let (tx, rx) = mpsc::sync_channel(1);
+        {
+            let mut slot = self.binding_capture.lock();
+            if slot.as_ref().is_some_and(|capture| capture.until_ns == u64::MAX) {
+                return err_msg("触发键采集正在进行");
             }
-            HookEvent::MouseClick {
-                button,
-                pressed: true,
-                is_injected: false,
-                is_self_injected: false,
-                ..
-            } if *button == "mouse_x1" || *button == "mouse_x2" => {
-                let _ = tx.send((*button).to_string());
-            }
-            _ => {}
-        });
-        if !hub.is_running() {
-            if let Err(err) = hub.ensure_started() {
-                hub.unsubscribe(sub_id);
-                return err_msg(err);
-            }
+            *slot = Some(BindingCapture { from_ns: now_ns(), until_ns: u64::MAX, result: Some(tx) });
         }
-
-        let result = match rx.recv_timeout(Duration::from_secs_f64(clamped)) {
-            Ok(key) => ok_fields([("key", json!(key))]),
-            Err(_) => ok_fields([("canceled", json!(true))]),
+        let manager = Arc::clone(self);
+        let sub_id = hub.subscribe(move |ev| manager.collect_binding_capture(ev));
+        let result = match hub.ensure_started() {
+            Ok(()) => match rx.recv_timeout(Duration::from_secs_f64(clamped)) {
+                Ok(CapturedBinding::Key(key)) => ok_fields([("key", json!(key))]),
+                Ok(CapturedBinding::Cancel) => ok_fields([("canceled", json!(true))]),
+                Ok(CapturedBinding::Reserved) => err_msg("该按键已用作全局控制键，请选择其他触发键"),
+                Err(_) => ok_fields([("canceled", json!(true)), ("timed_out", json!(true))]),
+            },
+            Err(err) => err_msg(err),
         };
-
         hub.unsubscribe(sub_id);
         hub.stop_if_unused();
+        if let Some(capture) = self.binding_capture.lock().as_mut() {
+            capture.until_ns = now_ns();
+            capture.result = None;
+        }
         result
+    }
+
+    fn collect_binding_capture(&self, event: &HookEvent) {
+        let (key, event_ns) = match event {
+            HookEvent::Key { name, pressed: true, is_self_injected: false, ts_ns, .. } => (*name, *ts_ns),
+            HookEvent::MouseClick { button, pressed: true, is_self_injected: false, ts_ns, .. } => (*button, *ts_ns),
+            HookEvent::MouseWheel { delta, is_self_injected: false, ts_ns, .. } => {
+                let Some(key) = wheel_trigger_key(*delta) else { return; };
+                (key, *ts_ns)
+            }
+            _ => return,
+        };
+        self.complete_binding_capture(key, event_ns);
+    }
+
+    pub fn capture_binding_from_webview(&self, device: &str, code: u16, location: u16) -> Value {
+        let key = match device {
+            "keyboard" => {
+                let vk = match (code, location) {
+                    (0x10, 1 | 2) => 0xa0 + location - 1,
+                    (0x11, 1 | 2) => 0xa2 + location - 1,
+                    (0x12, 1 | 2) => 0xa4 + location - 1,
+                    _ => code,
+                };
+                vk_to_hook_key_static(vk, location == 3)
+            }
+            "mouse" => MOUSE_TRIGGER_KEYS.get(usize::from(code)).copied(),
+            _ => None,
+        };
+        if let Some(key) = key {
+            // WebView events cannot distinguish the app's own Win32 input from hardware input.
+            // The low-level hook still captures physical keys while playback is active.
+            if key != "esc" {
+                let automation = self.automation.lock().upgrade();
+                if self.active_macro_count() != 0 || automation.is_some_and(|manager| manager.has_active_run()) {
+                    return ok_fields([]);
+                }
+            }
+            self.complete_binding_capture(key, now_ns());
+        }
+        ok_fields([])
+    }
+
+    fn complete_binding_capture(&self, key: &'static str, event_ns: u64) {
+        let outcome = if key == "esc" {
+            CapturedBinding::Cancel
+        } else if CONTROL_HOTKEYS.iter().any(|control| hotkey_matches(&self.config.get_str("executor", control, ""), key)) {
+            CapturedBinding::Reserved
+        } else {
+            CapturedBinding::Key(key)
+        };
+        let mut slot = self.binding_capture.lock();
+        if let Some(capture) = slot.as_mut()
+            && event_ns >= capture.from_ns
+            && let Some(result) = capture.result.take()
+        {
+            let _ = result.try_send(outcome);
+        }
     }
 
     /// Capture physical keyboard/mouse events for `seconds` diagnostic sniff (`sniff_inputs`).
@@ -1253,6 +1379,26 @@ fn normalize_trigger_key(s: &str) -> String {
     normalize_hotkey_name(s)
 }
 
+fn wheel_trigger_key(delta: i32) -> Option<&'static str> {
+    match delta.cmp(&0) {
+        std::cmp::Ordering::Greater => Some("mouse_wheel_up"),
+        std::cmp::Ordering::Less => Some("mouse_wheel_down"),
+        std::cmp::Ordering::Equal => None,
+    }
+}
+
+fn trigger_key_group(vk: u16) -> &'static str {
+    match vk {
+        0x30..=0x39 | 0x41..=0x5a => "alphanumeric",
+        0x70..=0x87 => "function",
+        0x60..=0x6f | 0x90 => "numpad",
+        0x10..=0x12 | 0x5b..=0x5d | 0xa0..=0xa5 => "modifiers",
+        0xa6..=0xb7 => "media",
+        0xba..=0xe2 => "punctuation",
+        _ => "navigation",
+    }
+}
+
 fn hotkey_matches(configured: &str, key: &str) -> bool {
     hotkey_matches_norm(configured, &normalize_trigger_key(key))
 }
@@ -1343,6 +1489,89 @@ mod tests {
         let mgr = ExecutorManager::new(paths, console, cfg);
         *mgr.mock_sender.lock() = Some(Arc::new(NoopSender));
         (mgr, dir)
+    }
+
+    #[test]
+    fn capturing_a_bound_press_suppresses_the_macro_until_the_key_is_released() {
+        let (mgr, _dir) = make_test_mgr("normal");
+        let (tx, rx) = mpsc::sync_channel(1);
+        *mgr.binding_capture.lock() = Some(BindingCapture {
+            from_ns: 100, until_ns: u64::MAX, result: Some(tx),
+        });
+        let mouse = |pressed, is_self_injected, ts_ns| HookEvent::MouseClick {
+            button: "mouse_x2", pressed, x: 0, y: 0, is_self_injected,
+            is_injected: false, ts_ns,
+        };
+        mgr.collect_binding_capture(&mouse(true, false, 99));
+        mgr.collect_binding_capture(&mouse(true, true, 101));
+        assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+
+        let pressed = mouse(true, false, 102);
+        mgr.handle_hook_event(&pressed);
+        mgr.collect_binding_capture(&pressed);
+        assert!(matches!(rx.try_recv(), Ok(CapturedBinding::Key("mouse_x2"))));
+        mgr.binding_capture.lock().as_mut().unwrap().until_ns = 103;
+        mgr.handle_hook_event(&mouse(true, false, 104));
+        assert_eq!(mgr.active_macro_count(), 0);
+
+        mgr.handle_hook_event(&mouse(false, false, 105));
+        mgr.handle_hook_event(&mouse(true, false, 106));
+        assert_eq!(mgr.active_macro_count(), 1);
+        mgr.stop_all_and_wait("test cleanup", Duration::from_secs(1));
+    }
+
+    #[test]
+    fn wheel_acts_as_a_pulse_and_trigger_catalog_marks_control_keys() {
+        let (mgr, _dir) = make_test_mgr("normal");
+        mgr.config.set_value("executor", "STOP_MACRO_KEY", json!("f8"));
+        mgr.config.set_value("executor", "MACRO_BINDINGS", json!({"mouse_wheel_down": ["宏/long.json"]}));
+        mgr.config.set_value("executor", "MACRO_RUNTIME_SETTINGS", json!({
+            "mouse_wheel_down": {"repeat": 1, "running_press_mode": "hold_pause"},
+        }));
+        let catalog = mgr.binding_trigger_catalog();
+        let choices = catalog["keys"].as_array().unwrap();
+        assert!(choices.iter().any(|choice| choice["key"] == "f8" && choice["reserved"] == true));
+        for key in ["numpad_enter", "f24", "volume_up", "mouse_left", "mouse_wheel_down"] {
+            assert!(choices.iter().any(|choice| choice["key"] == key && choice["reserved"] == false));
+        }
+
+        mgr.handle_hook_event(&HookEvent::MouseWheel {
+            delta: -1, raw_delta: -120, x: 0, y: 0,
+            is_self_injected: false, is_injected: false, ts_ns: now_ns(),
+        });
+        let live = mgr.collect_live_instances("mouse_wheel_down");
+        assert_eq!(live.len(), 1);
+        assert!(!live[0].pause.load(Ordering::Acquire));
+        assert!(!mgr.pressed_keys.lock().contains_key("mouse_wheel_down"));
+        mgr.stop_all_and_wait("test cleanup", Duration::from_secs(1));
+    }
+
+    #[test]
+    fn webview_capture_preserves_key_location_and_cancel_uses_the_same_session() {
+        let (mgr, _dir) = make_test_mgr("normal");
+        let capture = |code, location| {
+            let (tx, rx) = mpsc::sync_channel(1);
+            *mgr.binding_capture.lock() = Some(BindingCapture {
+                from_ns: now_ns(), until_ns: u64::MAX, result: Some(tx),
+            });
+            mgr.capture_binding_from_webview("keyboard", code, location);
+            rx.try_recv().unwrap()
+        };
+        assert!(matches!(capture(0x11, 2), CapturedBinding::Key("ctrl_r")));
+        assert!(matches!(capture(0x0d, 3), CapturedBinding::Key("numpad_enter")));
+        assert!(matches!(capture(0x1b, 0), CapturedBinding::Cancel));
+
+        mgr.on_input_down("mouse_x2", true);
+        assert_eq!(mgr.active_macro_count(), 1);
+        let (tx, rx) = mpsc::sync_channel(1);
+        *mgr.binding_capture.lock() = Some(BindingCapture {
+            from_ns: now_ns(), until_ns: u64::MAX, result: Some(tx),
+        });
+        mgr.capture_binding_from_webview("keyboard", 0x75, 0);
+        assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        mgr.capture_binding_from_webview("keyboard", 0x1b, 0);
+        assert!(matches!(rx.try_recv(), Ok(CapturedBinding::Cancel)));
+        mgr.stop_all_and_wait("test cleanup", Duration::from_secs(1));
     }
 
     #[test]
